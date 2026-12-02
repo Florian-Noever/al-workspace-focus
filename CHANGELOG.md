@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
 - Make compatible servers from the original `.vscode/mcp.json` available to VS Code Copilot in trusted focused workspaces, without copying the config or adding workspace folders.
+- Open the README with an animated preview of focusing and unfocusing a workspace.
 
 ## 1.0.0
 
