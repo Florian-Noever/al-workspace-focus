@@ -85,6 +85,13 @@
                 }
             ]
         },
+        "mcpServerDefinitionProviders": [
+            {
+                "id": "alWorkspaceFocus.inheritedMcp",
+                "label": "AL Workspace Focus: Original Workspace",
+                "when": "alWorkspaceFocus.mcpAvailable && isWorkspaceTrusted"
+            }
+        ],
         "configuration": {
             "title": "AL Workspace Focus",
             "properties": {

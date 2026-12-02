@@ -1,11 +1,16 @@
 import * as vscode from 'vscode';
 
 import { FocusError } from '../shared/focusTypes';
-import { sameUri } from '../host/browserHost';
+import { normalizedUri, sameUri } from '../host/browserHost';
 import { BROWSER_CACHE_DIRECTORY } from '../shared/settings';
 
 import type { FilesystemHost } from '../host/browserHost';
 import type { CacheRecognition, WorkspaceOrigin } from '../shared/focusTypes';
+
+export function originDirectory(origin: WorkspaceOrigin): vscode.Uri {
+    const uri = vscode.Uri.parse(origin.uri, true);
+    return normalizedUri(origin.kind === 'workspace' ? vscode.Uri.joinPath(uri, '..') : uri);
+}
 
 export function filesystemHost(uri: vscode.Uri | undefined): FilesystemHost {
     if (uri?.scheme === 'vscode-remote') {

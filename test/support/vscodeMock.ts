@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import { vi } from 'vitest';
 
+import type { CancellationToken, McpServerDefinitionProvider } from 'vscode';
+
 let uriPlatform: NodeJS.Platform = process.platform;
 
 export function setUriPlatform(platform: NodeJS.Platform): void {
@@ -94,6 +96,40 @@ export class FileSystemError extends Error {
 export const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 export const ProgressLocation = { Notification: 15 };
 export const StatusBarAlignment = { Left: 1, Right: 2 };
+export const UIKind = { Desktop: 1, Web: 2 };
+export const env = { uiKind: UIKind.Desktop };
+
+export class EventEmitter<T> {
+    private readonly listeners = new Set<(value: T) => void>();
+    public readonly event = (listener: (value: T) => void): { dispose(): void } => {
+        this.listeners.add(listener);
+        return { dispose: () => { this.listeners.delete(listener); } };
+    };
+
+    public fire(value: T): void {
+        for (const listener of this.listeners) {
+            listener(value);
+        }
+    }
+
+    public dispose(): void {
+        this.listeners.clear();
+    }
+}
+
+export class McpStdioServerDefinition {
+    public cwd?: Uri;
+
+    public constructor(public readonly label: string, public readonly command: string, public readonly args: string[] = [], public readonly env: Record<string, string | number | null> = {}, public readonly version?: string) {}
+}
+
+export class McpHttpServerDefinition {
+    public constructor(public readonly label: string, public readonly uri: Uri, public readonly headers: Record<string, string> = {}, public readonly version?: string) {}
+}
+
+export const lm = {
+    registerMcpServerDefinitionProvider: vi.fn((_id: string, _provider: McpServerDefinitionProvider) => ({ dispose: vi.fn<() => void>() }))
+};
 
 interface MemoryFile {
     readonly bytes: Uint8Array;
@@ -114,7 +150,7 @@ interface MockFolder {
 const memory = new Map<string, MemoryFile>();
 const configuration = new Map<string, unknown>();
 export const contextKeys = new Map<string, unknown>();
-const cancellationListeners = new Set<() => void>();
+const cancellationListeners = new Set<(value: undefined) => void>();
 const trustListeners = new Set<() => void>();
 const folderListeners = new Set<() => void>();
 let cancelled = false;
@@ -153,7 +189,7 @@ export function setSetting(key: string, value: unknown): void {
 export function cancelProgress(): void {
     cancelled = true;
     for (const listener of cancellationListeners) {
-        listener();
+        listener(undefined);
     }
 }
 
@@ -161,11 +197,11 @@ export function listenerCount(): number {
     return cancellationListeners.size;
 }
 
-export const token = {
+export const token: CancellationToken = {
     get isCancellationRequested(): boolean {
         return cancelled;
     },
-    onCancellationRequested: (listener: () => void) => {
+    onCancellationRequested: listener => {
         cancellationListeners.add(listener);
         return { dispose: () => { cancellationListeners.delete(listener); } };
     }
@@ -306,6 +342,8 @@ export function resetVscode(): void {
     cancellationListeners.clear();
     trustListeners.clear();
     folderListeners.clear();
+    env.uiKind = UIKind.Desktop;
+    lm.registerMcpServerDefinitionProvider.mockClear();
     workspace.workspaceFile = undefined;
     workspace.workspaceFolders = undefined;
     workspace.textDocuments = [];

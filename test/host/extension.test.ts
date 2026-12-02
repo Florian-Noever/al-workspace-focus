@@ -3,10 +3,14 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import manifest from '../../package.json';
+import { resolveFocus } from '../../src/al/dependencyGraph';
 import { activate } from '../../src/extension/extension';
+import { FocusCache } from '../../src/services/focusCache';
 import { FocusController } from '../../src/services/focusController';
-import { FOCUS_READY_CONTEXT } from '../../src/shared/settings';
-import { changeWorkspaceFolders, commands, contextKeys, grantWorkspaceTrust, resetVscode, setSetting, Uri, window, workspace } from '../support/vscodeMock';
+import { filesystemHost, WorkspaceUris } from '../../src/services/workspaceOrigin';
+import { FOCUS_MCP_CONTEXT, FOCUS_MCP_PROVIDER, FOCUS_READY_CONTEXT } from '../../src/shared/settings';
+import { appId, catalogFixture, rootFixture } from '../support/fixtures';
+import { changeWorkspaceFolders, commands, contextKeys, FileType, grantWorkspaceTrust, lm, outputChannel, resetVscode, setFile, setSetting, token, Uri, window, workspace } from '../support/vscodeMock';
 
 import type * as vscode from 'vscode';
 
@@ -33,6 +37,35 @@ function contextFixture(): vscode.ExtensionContext {
     return context;
 }
 
+function mcpProvider(): vscode.McpServerDefinitionProvider {
+    const registration = lm.registerMcpServerDefinitionProvider.mock.calls.find(([id]) => id === FOCUS_MCP_PROVIDER);
+    if (registration === undefined) {
+        throw new Error('Inherited MCP provider was not registered');
+    }
+    return registration[1];
+}
+
+async function focusedMcpFixture(base = Uri.parse('file:///repo%20%26%20tools')) {
+    const origin = Uri.joinPath(base, 'original.code-workspace');
+    const uris = new WorkspaceUris(filesystemHost(origin));
+    const app = Uri.joinPath(base, 'App');
+    const root = rootFixture(0, 'App', { uri: app.toString(), absolutePath: uris.pathValue(app) });
+    const catalog = catalogFixture([root], {}, { kind: 'workspace', uri: origin.toString(), label: 'original.code-workspace' });
+    setFile(base, '', FileType.Directory);
+    setFile(app, '', FileType.Directory);
+    setFile(Uri.parse(root.manifestUri), root.manifestText ?? '');
+    setFile(origin, catalog.workspaceText);
+    const vscodeDirectory = Uri.joinPath(base, '.vscode');
+    const config = Uri.joinPath(vscodeDirectory, 'mcp.json');
+    setFile(vscodeDirectory, '', FileType.Directory);
+    setFile(config, '{"servers":{"al-symbols-mcp":{"type":"stdio","command":"npx","args":["al-mcp-server"]}}}');
+    const cache = new FocusCache(uris);
+    const { active } = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }), new AbortController().signal);
+    workspace.workspaceFile = Uri.parse(active.workspaceUri);
+    workspace.workspaceFolders = [{ name: 'App', uri: app, index: 0 }];
+    return { base, config, vscodeDirectory, focus: workspace.workspaceFile };
+}
+
 describe('activation readiness', () => {
     it('notifies after initialization and command registration without waiting for dismissal', async () => {
         let complete: () => void = () => { throw new Error('Initialization promise not created'); };
@@ -52,7 +85,117 @@ describe('activation readiness', () => {
         expect(window.showInformationMessage.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...commands.registerCommand.mock.invocationCallOrder));
         expect(workspace.fs.readFile).not.toHaveBeenCalled();
         expect(workspace.fs.writeFile).not.toHaveBeenCalled();
+        await expect(mcpProvider().provideMcpServerDefinitions(token)).resolves.toEqual([]);
+        expect(workspace.fs.readFile).not.toHaveBeenCalled();
         dismiss(undefined);
+    });
+
+    describe('MCP registration in focused workspaces', () => {
+        it('reads the original config only after trust and avoids rediscovering a live native root', async () => {
+            const { base, config } = await focusedMcpFixture();
+            workspace.isTrusted = false;
+            await activate(contextFixture());
+            const provider = mcpProvider();
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toEqual([]);
+            expect(workspace.fs.readFile).not.toHaveBeenCalledWith(config);
+            expect(contextKeys.get(FOCUS_MCP_CONTEXT)).toBe(false);
+
+            grantWorkspaceTrust();
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toMatchObject([
+                { label: 'al-symbols-mcp', command: 'npx', args: ['al-mcp-server'], cwd: base }
+            ]);
+            expect(contextKeys.get(FOCUS_MCP_CONTEXT)).toBe(true);
+
+            changeWorkspaceFolders([...(workspace.workspaceFolders ?? []), { name: 'Original root', uri: base, index: 1 }]);
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toEqual([]);
+            expect(contextKeys.get(FOCUS_MCP_CONTEXT)).toBe(false);
+        });
+
+        it('refreshes definitions without reopening or rewriting the same focus', async () => {
+            const { base, config } = await focusedMcpFixture();
+            await activate(contextFixture());
+            const provider = mcpProvider();
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toMatchObject([{ command: 'npx' }]);
+            const changed = vi.fn<() => void>();
+            provider.onDidChangeMcpServerDefinitions?.(changed);
+            const command = commands.registerCommand.mock.calls.find(([id]) => id === 'alWorkspaceFocus.refresh')?.[1];
+            if (command === undefined) {
+                throw new Error('Refresh Focus command was not registered');
+            }
+            workspace.fs.writeFile.mockClear();
+            setFile(config, '{"servers":{"updated":{"command":"node","cwd":"tools"}}}');
+            await Promise.resolve(command());
+            expect(changed).toHaveBeenCalledOnce();
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toMatchObject([{ label: 'updated', command: 'node', cwd: Uri.joinPath(base, 'tools') }]);
+            expect(commands.executeCommand.mock.calls.some(([id]) => id === 'vscode.openFolder')).toBe(false);
+            expect(workspace.fs.writeFile).not.toHaveBeenCalled();
+
+            await workspace.fs.delete(config);
+            await Promise.resolve(command());
+            expect(changed).toHaveBeenCalledTimes(2);
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toEqual([]);
+        });
+
+        it('does not publish from a cache that is only recognized for Unfocus recovery', async () => {
+            const { config, focus } = await focusedMcpFixture();
+            setFile(focus, '{"folders":[]}');
+            await activate(contextFixture());
+            await expect(mcpProvider().provideMcpServerDefinitions(token)).resolves.toEqual([]);
+            expect(contextKeys.get('alWorkspaceFocus.active')).toBe(true);
+            expect(contextKeys.get(FOCUS_MCP_CONTEXT)).toBe(false);
+            expect(workspace.fs.readFile).not.toHaveBeenCalledWith(config);
+        });
+
+        it('does not publish from a cache modified after activation', async () => {
+            const { focus } = await focusedMcpFixture();
+            await activate(contextFixture());
+            setFile(focus, '{"folders":[]}');
+            await expect(mcpProvider().provideMcpServerDefinitions(token)).resolves.toEqual([]);
+            expect(outputChannel.warn.mock.calls.flat()).toContain('The active focus no longer matches its validated cache entry. No MCP servers were inherited.');
+        });
+
+        it('drops in-flight results when the workspace changes and ignores linked configs', async () => {
+            const { config, vscodeDirectory } = await focusedMcpFixture();
+            await activate(contextFixture());
+            const provider = mcpProvider();
+            const read = workspace.fs.readFile.getMockImplementation();
+            if (read === undefined) {
+                throw new Error('Filesystem fixture reader is missing');
+            }
+            let resume: () => void = () => { throw new Error('MCP config read has not started'); };
+            const blocked = new Promise<void>(resolve => { resume = resolve; });
+            workspace.fs.readFile.mockImplementation(async uri => {
+                const bytes = await read(uri);
+                if (uri.toString() === config.toString()) {
+                    await blocked;
+                }
+                return bytes;
+            });
+            const pending = provider.provideMcpServerDefinitions(token);
+            await vi.waitFor(() => { expect(workspace.fs.readFile).toHaveBeenCalledWith(config); });
+            changeWorkspaceFolders([]);
+            resume();
+            await expect(pending).resolves.toEqual([]);
+
+            changeWorkspaceFolders([{ name: 'App', uri: Uri.joinPath(vscodeDirectory, '..', 'App'), index: 0 }]);
+            setFile(vscodeDirectory, '', FileType.Directory | FileType.SymbolicLink);
+            workspace.fs.readFile.mockClear();
+            await expect(provider.provideMcpServerDefinitions(token)).resolves.toEqual([]);
+            expect(workspace.fs.readFile).not.toHaveBeenCalledWith(config);
+            expect(outputChannel.warn.mock.calls.flat()).toContain('The original .vscode/mcp.json could not be read as a regular UTF-8 file up to 256 KiB. No MCP servers were inherited.');
+        });
+
+        it('provides remote HTTP definitions without projecting remote stdio paths as local files', async () => {
+            const { config } = await focusedMcpFixture(Uri.parse('vscode-remote://ssh-remote+fixture/repo'));
+            setFile(config, '{"servers":{"local":{"command":"node"},"remote":{"type":"http","url":"https://example.test/mcp"}}}');
+            await activate(contextFixture());
+            await expect(mcpProvider().provideMcpServerDefinitions(token)).resolves.toMatchObject([{ label: 'remote', uri: Uri.parse('https://example.test/mcp') }]);
+
+            setFile(config, '{"servers":{"secret":{"command":"PRIVATE_COMMAND","args":["PRIVATE_ARGUMENT"]}}');
+            await expect(mcpProvider().provideMcpServerDefinitions(token)).resolves.toEqual([]);
+            expect(outputChannel.warn.mock.calls.flat().join(' ')).not.toContain('PRIVATE_');
+            expect(outputChannel.warn.mock.calls.flat()).toContain('The original .vscode/mcp.json is invalid or uses unsupported file-wide settings.');
+        });
     });
 
     it('still registers commands when the notification is disabled', async () => {

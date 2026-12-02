@@ -4,17 +4,12 @@ import { digest, ensureDirectory, errorCode, normalizedUri, orMissing, randomTok
 import { FocusError } from '../shared/focusTypes';
 import { errorMessage } from '../shared/errors';
 import { BROWSER_CACHE_DIRECTORY } from '../shared/settings';
-import { filesystemHost } from './workspaceOrigin';
+import { filesystemHost, originDirectory } from './workspaceOrigin';
 
 import type { WorkspaceOrigin } from '../shared/focusTypes';
 
-function cacheBase(origin: WorkspaceOrigin): vscode.Uri {
-    const uri = vscode.Uri.parse(origin.uri, true);
-    return normalizedUri(origin.kind === 'workspace' ? vscode.Uri.joinPath(uri, '..') : uri);
-}
-
 export function cacheRoot(origin: WorkspaceOrigin): vscode.Uri {
-    return normalizedUri(vscode.Uri.joinPath(cacheBase(origin), BROWSER_CACHE_DIRECTORY));
+    return normalizedUri(vscode.Uri.joinPath(originDirectory(origin), BROWSER_CACHE_DIRECTORY));
 }
 
 export function hostFingerprint(origin: WorkspaceOrigin): Promise<string> {
@@ -80,7 +75,7 @@ async function writeImmutable(target: vscode.Uri, payload: string, label: string
 
 export async function ensureCacheRoot(origin: WorkspaceOrigin, signal: AbortSignal): Promise<vscode.Uri> {
     signal.throwIfAborted();
-    const base = cacheBase(origin);
+    const base = originDirectory(origin);
     if (vscode.workspace.fs.isWritableFileSystem(base.scheme) === false) {
         throw new FocusError('readonly-cache', 'The original workspace filesystem is read-only; its .focussed cache cannot be created.');
     }

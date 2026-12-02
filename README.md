@@ -29,6 +29,12 @@ Focused workspaces are stored in `.focussed` beside your original workspace file
 
 > Cached workspaces copy your settings. Gitignore does not make those files private or prevent cloud syncing. Review any dependency or path warnings before continuing.
 
+### MCP servers
+
+In a trusted focused workspace, Focus can make compatible servers from the original `.vscode/mcp.json` available to VS Code Copilot. It reads the file beside the original workspace file (or inside the original folder) without copying it. If that directory is still a workspace root, VS Code handles its MCP file directly.
+
+Simple HTTP servers and local desktop `stdio` servers are supported. Stdio commands run from the original directory unless a literal `cwd` is configured. Only trust workspaces whose MCP commands you want to make available. Interactive variables, legacy SSE and editor-only options such as `envFile` or sandbox rules are not imported. Use **Refresh Focus** or reload the window to pick up saved changes; see the **AL Workspace Focus** output channel for skipped definitions. Loading AL symbols is still up to the MCP server.
+
 ---
 
 ## Extension Settings

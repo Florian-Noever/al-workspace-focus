@@ -6,7 +6,7 @@ import { errorMessage } from '../shared/errors';
 import { CONFIGURATION_SECTION, FOCUS_READY_CONTEXT, INCLUDE_TESTS_SETTING, SHOW_STARTUP_NOTIFICATION_SETTING } from '../shared/settings';
 import { currentOrigin } from './workspaceOrigin';
 
-import type { App, CacheRecognition, Diagnostic, FocusSelection, WorkspaceCatalog, WorkspaceOrigin } from '../shared/focusTypes';
+import type { ActiveFocus, App, CacheRecognition, Diagnostic, FocusSelection, WorkspaceCatalog, WorkspaceOrigin } from '../shared/focusTypes';
 import type { FocusOptions } from '../shared/settings';
 import type { FocusCache } from './focusCache';
 import type { WorkspaceFiles } from './workspaceFiles';
@@ -26,6 +26,8 @@ type FocusLog = Pick<vscode.LogOutputChannel, 'error' | 'info' | 'warn' | 'debug
 type FocusStatus = Pick<vscode.StatusBarItem, 'name' | 'command' | 'text' | 'tooltip' | 'backgroundColor' | 'show' | 'hide'>;
 
 export class FocusController implements vscode.Disposable {
+    private readonly reusedFocus = new vscode.EventEmitter<void>();
+    public readonly onDidReuseFocus = this.reusedFocus.event;
     private recognition: CacheRecognition = { candidate: false, active: null, diagnostic: null };
     private operation: AbortController | null = null;
     private disposed = false;
@@ -35,11 +37,18 @@ export class FocusController implements vscode.Disposable {
 
     public constructor(private readonly cache: Pick<FocusCache, 'recognize' | 'getOrCreate' | 'inputHash'>, private readonly files: Pick<WorkspaceFiles, 'load' | 'assertCatalogSaved'>, private readonly uris: Pick<WorkspaceUris, 'same' | 'validate' | 'validateOrigin'>, private readonly log: FocusLog, private readonly status: FocusStatus, private readonly commands: CommandIds) {}
 
+    public get intactFocus(): ActiveFocus | null {
+        const active = this.recognition.active;
+        const current = vscode.workspace.workspaceFile;
+        return !this.disposed && active !== null && !active.modified && current !== undefined && this.uris.same(current, vscode.Uri.parse(active.workspaceUri, true)) ? active : null;
+    }
+
     public dispose(): void {
         this.disposed = true;
         this.availabilityRevision++;
         this.operation?.abort();
         this.operation = null;
+        this.reusedFocus.dispose();
     }
 
     private checkCurrent(signal: AbortSignal): void {
@@ -291,6 +300,8 @@ export class FocusController implements vscode.Disposable {
             this.files.assertCatalogSaved(verified);
             this.recognition = { candidate: true, active: generated.active, diagnostic: null };
             await this.render(signal);
+            this.checkCurrent(signal);
+            this.reusedFocus.fire();
             this.log.info('The identical focus is already active; no files were rewritten and the window was not reopened.');
             return;
         }

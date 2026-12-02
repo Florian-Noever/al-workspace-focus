@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Make compatible servers from the original `.vscode/mcp.json` available to VS Code Copilot in trusted focused workspaces, without copying the config or adding workspace folders.
+
 ## 1.0.0
 
 - Fully minify normal and packaged builds without source maps; keep watch builds readable for debugging.

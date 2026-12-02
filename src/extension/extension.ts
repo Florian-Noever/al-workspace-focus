@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 
 import { FocusError, isRecord } from '../shared/focusTypes';
-import { FOCUS_READY_CONTEXT } from '../shared/settings';
+import { FOCUS_MCP_PROVIDER, FOCUS_READY_CONTEXT } from '../shared/settings';
 import { FocusCache } from '../services/focusCache';
 import { FocusController } from '../services/focusController';
+import { FocusMcpProvider } from '../services/focusMcp';
 import { WorkspaceFiles } from '../services/workspaceFiles';
 import { filesystemHost, WorkspaceUris } from '../services/workspaceOrigin';
 
@@ -45,4 +46,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         vscode.workspace.onDidChangeWorkspaceFolders(() => controller.updateAvailability())
     );
     await controller.updateAvailability();
+
+    const mcp = new FocusMcpProvider(() => controller.intactFocus, cache, uris, log);
+    context.subscriptions.push(mcp);
+    try {
+        context.subscriptions.push(vscode.lm.registerMcpServerDefinitionProvider(FOCUS_MCP_PROVIDER, mcp));
+    } catch {
+        log.warn('Could not register the inherited MCP provider.');
+        return;
+    }
+    context.subscriptions.push(
+        controller.onDidReuseFocus(() => mcp.refresh()),
+        vscode.workspace.onDidGrantWorkspaceTrust(() => mcp.refresh()),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => mcp.refresh())
+    );
+    await mcp.updateVisibility();
 }
