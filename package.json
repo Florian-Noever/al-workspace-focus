@@ -150,7 +150,7 @@
         "vscode:prepublish": "npm run compile",
         "package": "node node_modules/@vscode/vsce/vsce package --no-dependencies",
         "package:list": "node node_modules/@vscode/vsce/vsce ls --no-dependencies",
-        "preview": "node .github/preview/scripts/record.mjs"
+        "preview": "vscode-readme-preview record"
     },
     "dependencies": {
         "jsonc-parser": "^3.3.1",
@@ -167,9 +167,9 @@
         "eslint": "^10.15.0",
         "generate-license-file": "^4.2.5",
         "npm-run-all2": "^9.0.4",
-        "playwright-core": "^1.65.2",
         "typescript": "~6.0.3",
         "typescript-eslint": "^8.72.2",
-        "vitest": "^5.1.0"
+        "vitest": "^5.1.0",
+        "vscode-readme-preview": "https://github.com/Florian-Noever/vscode-readme-preview/releases/download/v1.0.0/vscode-readme-preview-1.0.0.tgz"
     }
 }

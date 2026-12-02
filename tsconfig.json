@@ -28,7 +28,8 @@
     "include": [
         "src/**/*.ts",
         "test/**/*.ts",
-        "vitest.config.mts"
+        "vitest.config.mts",
+        ".github/preview/*.mts"
     ],
     "exclude": [
         "node_modules",
