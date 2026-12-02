@@ -310,7 +310,9 @@ describe('repository and shipped-bundle contracts', () => {
     });
 
     it('keeps repository text LF', async () => {
-        const files = ['package.json', 'package-lock.json', 'tsconfig.json', 'README.md', 'CHANGELOG.md', 'LICENSE', '.gitignore', '.gitattributes', '.editorconfig', 'eslint.config.mjs', 'vitest.config.mts', 'esbuild.mjs', 'assets/icon.svg', ...await filesBelow('src'), ...await filesBelow('.github')];
+        // The README preview below .github is a binary GIF, not text
+        const github = (await filesBelow('.github')).filter(file => !file.endsWith('.gif'));
+        const files = ['package.json', 'package-lock.json', 'tsconfig.json', 'README.md', 'CHANGELOG.md', 'LICENSE', '.gitignore', '.gitattributes', '.editorconfig', 'eslint.config.mjs', 'vitest.config.mts', 'esbuild.mjs', 'assets/icon.svg', ...await filesBelow('src'), ...github];
         for (const file of files) {
             expect(await text(file), file).not.toContain('\r');
         }

@@ -149,7 +149,8 @@
         "ci:check": "node node_modules/npm-run-all2/bin/run-s/index.js compile test:data test:host test:repo",
         "vscode:prepublish": "npm run compile",
         "package": "node node_modules/@vscode/vsce/vsce package --no-dependencies",
-        "package:list": "node node_modules/@vscode/vsce/vsce ls --no-dependencies"
+        "package:list": "node node_modules/@vscode/vsce/vsce ls --no-dependencies",
+        "preview": "node .github/preview/scripts/record.mjs"
     },
     "dependencies": {
         "jsonc-parser": "^3.3.1",
@@ -166,6 +167,7 @@
         "eslint": "^10.15.0",
         "generate-license-file": "^4.2.5",
         "npm-run-all2": "^9.0.4",
+        "playwright-core": "^1.65.2",
         "typescript": "~6.0.3",
         "typescript-eslint": "^8.72.2",
         "vitest": "^5.1.0"
