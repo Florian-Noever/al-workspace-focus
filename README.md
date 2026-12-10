@@ -8,20 +8,23 @@ Work on the AL apps you need without loading every app in your workspace. AL Wor
 
 ## Features
 
-- **Focus on one or several apps** from an `app.json` context menu or the command palette.
+- **Focus on one or several apps** from the context menu of an app folder or its `app.json`, or from the command palette.
 - **Include dependencies automatically** when their app folders are listed in your original workspace.
 - **Keep shared folders and settings** available in the focused workspace.
 - **Include matching test apps** with an optional setting.
 - **Return to your full workspace** with Unfocus.
 - **Keep your focus across reloads and restarts**, with no folder picker or manual workspace setup.
+- **Remember a focus per Git branch** with an optional setting, and switch to it when you check out the branch.
 
 ---
 
 ## Usage
 
 1. Open a saved workspace that lists your AL app folders, or open an individual app folder.
-2. Right-click an app's `app.json` in Explorer or the editor and choose **AL Workspace Focus: Focus on Apps...**.
-3. To select several apps, run the same command from the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
+2. Right-click an app folder or its `app.json` in Explorer, or an `app.json` in the editor, and choose **AL Workspace Focus: Focus on Apps...**. Select several app folders in Explorer to focus on all of them.
+3. To pick apps from a list instead, run the same command from the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
+
+The folder menu appears on workspace folders that contain an `app.json` directly.
 
 Click the **Focus** status bar item, or run **AL Workspace Focus: Unfocus**, to return to the original workspace. **AL Workspace Focus: Refresh Focus** updates the current selection after app dependencies change.
 
@@ -29,7 +32,19 @@ Focus remains active until you explicitly Unfocus, even after reloading or resta
 
 Focused workspaces are stored in `.focussed` beside your original workspace file, or inside an opened app folder. Its own `.gitignore` keeps the contents out of normal Git staging without changing your repository's ignore rules.
 
+If the new focus has dependency, path or test-match warnings, a dialog lists them before it opens. **Don't Show Again** turns off `alWorkspaceFocus.showFocusWarnings` in your User settings; warnings are then only written to the **AL Workspace Focus** output channel.
+
 > Cached workspaces copy your settings. Gitignore does not make those files private or prevent cloud syncing. Review any dependency or path warnings before continuing.
+
+### Git branches
+
+Turn on `alWorkspaceFocus.rememberFocusForGitBranches` to keep a focus for each Git branch:
+
+- Whenever a focus opens, it is remembered for the branch that is checked out in the repository containing the original workspace file or folder.
+- In a focused window, checking out a branch with a remembered focus reopens the window with that focus. A branch without one keeps the current focus and remembers it.
+- Apps that a branch no longer lists are left out. A detached HEAD, for example during a rebase, is ignored.
+
+Reopening the window closes integrated terminals. Worktrees and submodules are supported; repositories that use the reftable format are not. Remembered focuses are stored in the same `.focussed` folder as the focused workspaces.
 
 ### MCP servers
 
@@ -47,6 +62,8 @@ Find these under **AL Workspace Focus** in VS Code Settings.
 | --- | --- | --- |
 | `alWorkspaceFocus.includeTests` | `false` | Include matching test apps for the production apps you select. |
 | `alWorkspaceFocus.showStartupNotification` | `true` | Show a message when Focus becomes available. |
+| `alWorkspaceFocus.showFocusWarnings` | `true` | Ask before opening a focus that has warnings. **Don't Show Again** in that dialog turns this off. |
+| `alWorkspaceFocus.rememberFocusForGitBranches` | `false` | Remember the focus for each Git branch and open it when the branch is checked out. |
 
 ---
 

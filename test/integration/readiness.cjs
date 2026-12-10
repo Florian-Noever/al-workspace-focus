@@ -8,6 +8,39 @@ const { launchVSCode, stopOwnedProcess, waitForExit } = require('./vscodeProcess
 const { installProduction, installDriver, optionalJson } = require('./browserFixture.cjs');
 const { connectTo, evaluate, click, waitFor: until } = require('./browserUi.cjs');
 
+// VS Code hides a closed context menu but keeps its items until the next one opens, so only rendered items count.
+const VISIBLE_MENU_LABELS = "[...document.querySelectorAll('.monaco-menu .action-label')].filter(item => item.getClientRects().length > 0 && item.textContent.trim().length > 0)";
+
+// A context menu is open once it shows labelled items; Focus is reported with its enabled state.
+const MENU_STATE = `(() => {
+    const labels = ${VISIBLE_MENU_LABELS};
+    if (labels.length === 0) return null;
+    const focus = labels.find(item => item.textContent.trim() === 'Focus on Apps...');
+    return { focus: !!focus, disabled: focus ? !!focus.closest('.disabled, [aria-disabled="true"]') : null };
+})()`;
+
+function explorerRow(name) {
+    return `(() => {
+        const label = [...document.querySelectorAll('.explorer-folders-view .monaco-list-row .label-name')].find(item => item.textContent === ${JSON.stringify(name)});
+        if (!label) return null;
+        const rectangle = label.getBoundingClientRect();
+        return rectangle.width && rectangle.height ? { x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 } : null;
+    })()`;
+}
+
+async function openExplorerMenu(client, name) {
+    const row = await until(`the ${name} Explorer row`, () => evaluate(client, explorerRow(name)));
+    await click(client, row, 'right');
+    return until(`the ${name} Explorer context menu`, () => evaluate(client, MENU_STATE));
+}
+
+async function closeMenu(client) {
+    for (const type of ['keyDown', 'keyUp']) {
+        await client.call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    await until('the closed context menu', () => evaluate(client, `${VISIBLE_MENU_LABELS}.length === 0`));
+}
+
 async function main() {
     const executable = process.env.VSCODE_EXECUTABLE_PATH;
     if (!executable) {
@@ -74,7 +107,7 @@ async function main() {
             return current?.stage === 'menu-ready' ? current : null;
         });
         assert.equal(ready.nativeTrusted, true, 'Only a genuinely trusted owned fixture may report readiness.');
-        await until('the acknowledged readiness notification', () => evaluate(client, `document.querySelector('.notifications-toasts')?.textContent.includes('AL Workspace Focus is ready. Open or reopen the app.json context menu')`));
+        await until('the acknowledged readiness notification', () => evaluate(client, `document.querySelector('.notifications-toasts')?.textContent.includes('AL Workspace Focus is ready. Open or reopen the context menu of an app folder or app.json')`));
         const manifest = await until('the revealed app.json Explorer item', () => evaluate(client, `(() => {
             const label = [...document.querySelectorAll('.explorer-folders-view .monaco-list-row .label-name')].find(item => item.textContent === 'app.json');
             if (!label) return null;
@@ -88,6 +121,12 @@ async function main() {
             return { label: label.textContent.trim(), disabled: !!label.closest('.disabled, [aria-disabled="true"]') };
         })()`));
         assert.equal(action.disabled, false, 'The actual Explorer menu item must be enabled.');
+        await closeMenu(client);
+        // Root rows show the folder name from the workspace file; WMS contains app.json and AI-Tools does not.
+        assert.deepEqual(await openExplorerMenu(client, 'WMS'), { focus: true, disabled: false }, 'An app folder must offer an enabled Focus item.');
+        await closeMenu(client);
+        assert.equal((await openExplorerMenu(client, 'AI-Tools')).focus, false, 'A folder without app.json must not offer Focus.');
+        await closeMenu(client);
         const screenshot = process.env.ALWF_READINESS_SCREENSHOT;
         if (screenshot) {
             const capture = await client.call('Page.captureScreenshot', { format: 'png' });
@@ -98,7 +137,7 @@ async function main() {
             assert.ok(expected);
             assert.equal(sha256(await readFile(file)), expected.digest, 'Owned source inputs were changed by the UI check.');
         }
-        console.log(JSON.stringify({ version: ready.hostVersion, actualExplorerMenuVisible: true, enabled: true, uiTrustKeySimulatedFalse: true, nativeTrusted: true, sourceHashesUnchanged: true }));
+        console.log(JSON.stringify({ version: ready.hostVersion, actualExplorerMenuVisible: true, enabled: true, appFolderMenuVisible: true, nonAppFolderMenuHidden: true, uiTrustKeySimulatedFalse: true, nativeTrusted: true, sourceHashesUnchanged: true }));
         await writeFile(path.join(driver, 'done.json'), '{}\n');
         const exited = await waitForExit(launched, 15000);
         assert.equal(exited.code, 0);

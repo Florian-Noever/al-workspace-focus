@@ -8,9 +8,9 @@ import { activate } from '../../src/extension/extension';
 import { FocusCache } from '../../src/services/focusCache';
 import { FocusController } from '../../src/services/focusController';
 import { filesystemHost, WorkspaceUris } from '../../src/services/workspaceOrigin';
-import { FOCUS_MCP_CONTEXT, FOCUS_MCP_PROVIDER, FOCUS_READY_CONTEXT } from '../../src/shared/settings';
+import { FOCUS_APP_FOLDERS_CONTEXT, FOCUS_MCP_CONTEXT, FOCUS_MCP_PROVIDER, FOCUS_READY_CONTEXT } from '../../src/shared/settings';
 import { appId, catalogFixture, rootFixture } from '../support/fixtures';
-import { changeWorkspaceFolders, commands, contextKeys, FileType, grantWorkspaceTrust, lm, outputChannel, resetVscode, setFile, setSetting, token, Uri, window, workspace } from '../support/vscodeMock';
+import { changeWorkspaceFolders, commands, contextKeys, FileType, grantWorkspaceTrust, lm, memoryFiles, outputChannel, resetVscode, setFile, setSetting, token, Uri, window, workspace } from '../support/vscodeMock';
 
 import type * as vscode from 'vscode';
 
@@ -196,6 +196,44 @@ describe('activation readiness', () => {
             expect(outputChannel.warn.mock.calls.flat().join(' ')).not.toContain('PRIVATE_');
             expect(outputChannel.warn.mock.calls.flat()).toContain('The original .vscode/mcp.json is invalid or uses unsupported file-wide settings.');
         });
+    });
+
+    it('publishes workspace roots that contain app.json for the Explorer folder menu', async () => {
+        const root = workspace.workspaceFolders?.[0]?.uri ?? Uri.file(process.cwd());
+        setFile(Uri.joinPath(root, 'app.json'), '{}');
+        await activate(contextFixture());
+        expect(contextKeys.get(FOCUS_APP_FOLDERS_CONTEXT)).toEqual({ [root.fsPath]: true, [root.path]: true });
+        // The menu becomes available only after the folder list is in place.
+        const order = (key: string): number[] => commands.executeCommand.mock.calls.flatMap(([id, name], index) => id === 'setContext' && name === key ? [commands.executeCommand.mock.invocationCallOrder[index] ?? 0] : []);
+        expect(Math.max(...order(FOCUS_APP_FOLDERS_CONTEXT))).toBeLessThan(Math.max(...order(FOCUS_READY_CONTEXT)));
+    });
+
+    it('passes an Explorer multi-selection to Focus and a single resource otherwise', async () => {
+        const focus = vi.spyOn(FocusController.prototype, 'focus').mockResolvedValue();
+        await activate(contextFixture());
+        const command = commands.registerCommand.mock.calls.find(([id]) => id === 'alWorkspaceFocus.focus')?.[1];
+        if (command === undefined) {
+            throw new Error('Focus command was not registered');
+        }
+        const first = Uri.file(path.join(process.cwd(), 'First'));
+        const second = Uri.file(path.join(process.cwd(), 'Second'));
+        await command(first, [first, second]);
+        await command(first, [first]);
+        await command(first, { groupId: 1 });
+        await command();
+        expect(focus.mock.calls).toEqual([[[first, second]], [first], [first], [undefined]]);
+    });
+
+    it('remembers an intact focus for the checked-out Git branch when enabled', async () => {
+        const { base } = await focusedMcpFixture();
+        setFile(Uri.joinPath(base, '.git'), '', FileType.Directory);
+        setFile(Uri.joinPath(base, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        setSetting('alWorkspaceFocus.rememberFocusForGitBranches', true);
+        await activate(contextFixture());
+        const memory = (): Uint8Array | undefined => [...memoryFiles()].find(([key]) => key.endsWith('/branches.json'))?.[1].bytes;
+        await vi.waitFor(() => { expect(memory()).toBeDefined(); });
+        expect(JSON.parse(new TextDecoder().decode(memory()))).toMatchObject({ branches: [{ branch: 'main', selectedIds: [appId(1)], includeTests: false }] });
+        expect(commands.executeCommand.mock.calls.some(([id]) => id === 'vscode.openFolder')).toBe(false);
     });
 
     it('still registers commands when the notification is disabled', async () => {

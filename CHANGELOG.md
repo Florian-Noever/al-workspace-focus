@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add **Don't Show Again** to the focus warning dialog. It turns off the new `alWorkspaceFocus.showFocusWarnings` setting in your User settings, after which warnings are only written to the log.
+- Show **Focus on Apps...** on Explorer folders that directly contain an `app.json`. Selecting several app folders or `app.json` files focuses on all of them.
+- Add the `alWorkspaceFocus.rememberFocusForGitBranches` setting (off by default). It remembers the focus for each Git branch and, in a focused window, opens the remembered focus when its branch is checked out.
+
 ## 1.0.3
 
 - Make compatible servers from the original `.vscode/mcp.json` available to VS Code Copilot in trusted focused workspaces, without copying the config or adding workspace folders.

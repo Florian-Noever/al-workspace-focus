@@ -12,6 +12,25 @@ export function originDirectory(origin: WorkspaceOrigin): vscode.Uri {
     return normalizedUri(origin.kind === 'workspace' ? vscode.Uri.joinPath(uri, '..') : uri);
 }
 
+/** Resolves a Windows, UNC, POSIX or relative path against base; null for empty, variable or drive-relative paths. */
+export function resolvePathValue(base: vscode.Uri, pathValue: string): vscode.Uri | null {
+    if (pathValue.length === 0 || pathValue.includes('${') || /^[a-z]:[^\\/]/i.test(pathValue)) {
+        return null;
+    }
+    const value = pathValue.replace(/\\/g, '/');
+    if (/^[a-z]:\//i.test(value)) {
+        return base.with({ path: `/${value}` });
+    }
+    if (value.startsWith('//') && base.scheme === 'file') {
+        const separator = value.indexOf('/', 2);
+        if (separator < 0) {
+            throw new FocusError('invalid-workspace', 'A UNC folder path must contain a share.');
+        }
+        return base.with({ authority: value.slice(2, separator), path: value.slice(separator) });
+    }
+    return value.startsWith('/') ? base.with({ path: value }) : vscode.Uri.joinPath(base, value);
+}
+
 export function filesystemHost(uri: vscode.Uri | undefined): FilesystemHost {
     if (uri?.scheme === 'vscode-remote') {
         return { scheme: 'vscode-remote', authority: uri.authority };
@@ -63,25 +82,14 @@ export class WorkspaceUris {
         if (hasPath === hasUri || (hasPath && typeof pathValue !== 'string') || (hasUri && typeof uriValue !== 'string')) {
             throw new FocusError('invalid-workspace', 'Each original folder entry must have exactly one string path or uri.');
         }
-        let uri: vscode.Uri;
+        let uri: vscode.Uri | null = null;
         if (typeof uriValue === 'string') {
             uri = vscode.Uri.parse(uriValue, true);
-        } else if (typeof pathValue === 'string' && pathValue.length > 0 && !pathValue.includes('${') && !/^[a-z]:[^\\/]/i.test(pathValue)) {
+        } else if (typeof pathValue === 'string') {
             const source = vscode.Uri.parse(origin.uri, true);
-            const base = origin.kind === 'workspace' ? vscode.Uri.joinPath(source, '..') : source;
-            const value = pathValue.replace(/\\/g, '/');
-            if (/^[a-z]:\//i.test(value)) {
-                uri = base.with({ path: `/${value}` });
-            } else if (value.startsWith('//') && base.scheme === 'file') {
-                const separator = value.indexOf('/', 2);
-                if (separator < 0) {
-                    throw new FocusError('invalid-workspace', 'A UNC folder path must contain a share.');
-                }
-                uri = base.with({ authority: value.slice(2, separator), path: value.slice(separator) });
-            } else {
-                uri = value.startsWith('/') ? base.with({ path: value }) : vscode.Uri.joinPath(base, value);
-            }
-        } else {
+            uri = resolvePathValue(origin.kind === 'workspace' ? vscode.Uri.joinPath(source, '..') : source, pathValue);
+        }
+        if (uri === null) {
             throw new FocusError('invalid-workspace', 'An original folder path is empty, uses an unresolved variable or is drive-relative. Use a concrete folder path or URI in the original workspace.');
         }
         this.validate(uri);

@@ -14,7 +14,7 @@ const COUNT_ERROR = 'Focus metadata has inconsistent app/selection counts.';
 const GUID_ERROR = 'Cached selected app ID: expected a canonical GUID.';
 const IDS_ERROR = 'Cached app IDs must be canonical, unique and sorted.';
 const DigestSchema = z.string({ error: DIGEST_ERROR }).regex(/^[a-f0-9]{64}$/, { error: DIGEST_ERROR });
-const CacheIdSchema = z.guid({ error: GUID_ERROR })
+export const CacheIdSchema = z.guid({ error: GUID_ERROR })
     .refine(value => value.length > 0 && value.length <= 2000 && !value.includes('\0'), { error: SELECTION_ERROR })
     .refine(value => value === value.toLowerCase(), { error: IDS_ERROR });
 const TextArraySchema = z.array(boundedText(2000, SELECTION_ERROR), { error: SELECTION_ERROR }).min(1, { error: SELECTION_ERROR }).max(10000, { error: SELECTION_ERROR });

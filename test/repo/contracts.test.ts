@@ -216,7 +216,7 @@ describe('repository and shipped-bundle contracts', () => {
         expect(production).not.toContain('xliff-viewer');
     });
 
-    it('has exactly the intended commands, app.json context menus and default-off test setting', async () => {
+    it('has exactly the intended commands, app.json and app folder context menus and settings', async () => {
         const value = await manifest();
         const contributes = value.contributes;
         if (!isRecord(contributes)) {
@@ -244,13 +244,19 @@ describe('repository and shipped-bundle contracts', () => {
         const option = configuration.properties['alWorkspaceFocus.includeTests'];
         expect(isRecord(option) && option.default === false).toBe(true);
         expect(configuration.properties['alWorkspaceFocus.showStartupNotification']).toMatchObject({ type: 'boolean', default: true, scope: 'window' });
+        expect(configuration.properties['alWorkspaceFocus.showFocusWarnings']).toMatchObject({ type: 'boolean', default: true, scope: 'window' });
+        expect(configuration.properties['alWorkspaceFocus.rememberFocusForGitBranches']).toMatchObject({ type: 'boolean', default: false, scope: 'window' });
+        expect(Object.keys(configuration.properties)).toHaveLength(4);
         const menus = contributes.menus;
         expect(isRecord(menus)).toBe(true);
         if (!isRecord(menus)) {
             throw new Error('Missing context menus');
         }
-        expect(menus['explorer/context']).toEqual([{ command: ids[0], when: 'resourceFilename == app.json && alWorkspaceFocus.ready', group: 'alWorkspaceFocus@1' }]);
-        expect(menus['editor/context']).toEqual(menus['explorer/context']);
+        const manifestMenu = { command: ids[0], when: 'resourceFilename == app.json && alWorkspaceFocus.ready', group: 'alWorkspaceFocus@1' };
+        // resourcePath is the platform path for local files and the URI path elsewhere; the extension publishes both.
+        const folderMenu = { command: ids[0], when: 'explorerResourceIsFolder && resourcePath in alWorkspaceFocus.appFolders && alWorkspaceFocus.ready', group: 'alWorkspaceFocus@1' };
+        expect(menus['explorer/context']).toEqual([manifestMenu, folderMenu]);
+        expect(menus['editor/context']).toEqual([manifestMenu]);
     });
 
     it('uses verified Node-only reusable workflow inputs and keeps engine/type upgrades coupled', async () => {

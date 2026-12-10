@@ -7,9 +7,10 @@ import { FocusError } from '../../src/shared/focusTypes';
 import { CACHE_FORMAT_VERSION, EXTENSION_NAME, FOCUS_READY_CONTEXT, PATH_POLICY, TRANSFORM_VERSION } from '../../src/shared/settings';
 import { cacheInputs, sourceIdentity } from '../../src/workspace/cacheInputs';
 import { appId, catalogFixture, dependency, rootFixture } from '../support/fixtures';
-import { cancelProgress, commands, contextKeys, FileType, listenerCount, resetVscode, setFile, setSetting, Uri, window, workspace } from '../support/vscodeMock';
+import { cancelProgress, commands, ConfigurationTarget, configurationUpdate, contextKeys, FileType, listenerCount, resetVscode, setFile, setSetting, Uri, window, workspace } from '../support/vscodeMock';
 
 import type { FocusCache } from '../../src/services/focusCache';
+import type { SelectionRecorder } from '../../src/services/focusController';
 import type { WorkspaceFiles } from '../../src/services/workspaceFiles';
 import type { ActiveFocus, CacheRecognition, FocusSelection, WorkspaceCatalog } from '../../src/shared/focusTypes';
 
@@ -51,7 +52,7 @@ function focusFor(catalog: WorkspaceCatalog, selection: FocusSelection): ActiveF
     };
 }
 
-function controllerFixture(active = false) {
+function controllerFixture(active = false, recorder?: SelectionRecorder) {
     const catalog = catalogFixture([
         rootFixture(0, 'Base'),
         rootFixture(1, 'WMS', { dependencies: [dependency(appId(1), 'Base')] }),
@@ -86,7 +87,7 @@ function controllerFixture(active = false) {
     };
     const log = { error: vi.fn<() => void>(), warn: vi.fn<() => void>(), info: vi.fn<() => void>(), debug: vi.fn<() => void>(), show: vi.fn<() => void>() };
     const status: ConstructorParameters<typeof FocusController>[4] = { name: undefined, command: undefined, text: '', tooltip: undefined, backgroundColor: undefined, show: vi.fn<() => void>(), hide: vi.fn<() => void>() };
-    const controller = new FocusController(cache, files, uris, log, status, { focus: 'alWorkspaceFocus.focus', unfocus: 'alWorkspaceFocus.unfocus', refresh: 'alWorkspaceFocus.refresh' });
+    const controller = new FocusController(cache, files, uris, log, status, { focus: 'alWorkspaceFocus.focus', unfocus: 'alWorkspaceFocus.unfocus', refresh: 'alWorkspaceFocus.refresh' }, recorder);
     controllers.push(controller);
     workspace.workspaceFile = Uri.parse(active ? focus.workspaceUri : catalog.origin.uri);
     workspace.workspaceFolders = catalog.roots.map(root => ({ name: root.name, uri: Uri.parse(root.uri), index: root.index }));
@@ -112,7 +113,7 @@ describe('startup readiness notification', () => {
         await controller.updateAvailability();
         expect(contextKeys.get(FOCUS_READY_CONTEXT)).toBe(true);
         expect(contextKeys.get('isWorkspaceTrusted')).toBe(false);
-        expect(window.showInformationMessage).toHaveBeenCalledExactlyOnceWith('AL Workspace Focus is ready. Open or reopen the app.json context menu to focus on an app.');
+        expect(window.showInformationMessage).toHaveBeenCalledExactlyOnceWith('AL Workspace Focus is ready. Open or reopen the context menu of an app folder or app.json to focus on an app.');
         expect(files.load).not.toHaveBeenCalled();
     });
 
@@ -451,5 +452,184 @@ describe('trust, lifecycle and safe Unfocus', () => {
         expect(openCalls()).toHaveLength(0);
         expect(window.showErrorMessage).toHaveBeenCalled();
         expect(log.error).toHaveBeenCalled();
+    });
+});
+
+const WARNING = { code: 'ambiguous-path', location: '$["settings"]["unknown"]', message: 'A relative path was preserved.' };
+
+function warnOnGenerate(cache: ReturnType<typeof controllerFixture>['cache']): void {
+    cache.getOrCreate.mockImplementation((current, selection) => Promise.resolve({ active: focusFor(current, selection), hit: false, diagnostics: [WARNING] }));
+}
+
+function recorderFixture() {
+    return { record: vi.fn<SelectionRecorder['record']>(() => Promise.resolve()) };
+}
+
+function openCallOrder(): number | undefined {
+    const index = commands.executeCommand.mock.calls.findIndex(([command]) => command === 'vscode.openFolder');
+    return index < 0 ? undefined : commands.executeCommand.mock.invocationCallOrder[index];
+}
+
+describe('focus warning dialog preference', () => {
+    it('offers Don\'t Show Again, saves it as a User setting and continues the focus', async () => {
+        const { controller, cache, catalog, log } = controllerFixture();
+        warnOnGenerate(cache);
+        window.showWarningMessage.mockResolvedValue('Don\'t Show Again');
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(window.showWarningMessage.mock.calls[0]?.slice(2)).toEqual(['Continue Focus', 'Don\'t Show Again', 'Show Log']);
+        expect(configurationUpdate).toHaveBeenCalledExactlyOnceWith('alWorkspaceFocus.showFocusWarnings', false, ConfigurationTarget.Global);
+        expect(openCalls()).toHaveLength(1);
+
+        window.showWarningMessage.mockClear();
+        await controller.focus(Uri.parse(catalog.roots[2]?.manifestUri ?? ''));
+        expect(window.showWarningMessage).not.toHaveBeenCalled();
+        expect(openCalls()).toHaveLength(2);
+        expect(log.warn).toHaveBeenCalledWith('ambiguous-path at $["settings"]["unknown"]: A relative path was preserved.');
+    });
+
+    it('logs warnings and opens without a dialog while the setting is off', async () => {
+        const { controller, cache, catalog, log } = controllerFixture();
+        setSetting('alWorkspaceFocus.showFocusWarnings', false);
+        warnOnGenerate(cache);
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(window.showWarningMessage).not.toHaveBeenCalled();
+        expect(log.warn).toHaveBeenCalledWith('ambiguous-path at $["settings"]["unknown"]: A relative path was preserved.');
+        expect(log.info).toHaveBeenCalledWith('Opening without the warning dialog because alWorkspaceFocus.showFocusWarnings is off; the 1 warning(s) are listed above.');
+        expect(openCalls()).toHaveLength(1);
+        expect(configurationUpdate).not.toHaveBeenCalled();
+    });
+
+    it('still opens the focus when saving the preference fails', async () => {
+        const { controller, cache, catalog, log } = controllerFixture();
+        warnOnGenerate(cache);
+        window.showWarningMessage.mockResolvedValue('Don\'t Show Again');
+        configurationUpdate.mockRejectedValue(new Error('User settings are read-only'));
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(log.error).toHaveBeenCalledWith('Saving the focus warning preference: User settings are read-only');
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('rejects an invalid preference instead of skipping the dialog', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        setSetting('alWorkspaceFocus.showFocusWarnings', 'false');
+        warnOnGenerate(cache);
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(window.showWarningMessage).not.toHaveBeenCalled();
+        expect(window.showErrorMessage).toHaveBeenCalled();
+        expect(openCalls()).toHaveLength(0);
+    });
+});
+
+describe('app folder and multi-select resources', () => {
+    it('focuses the app of a listed app folder', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.uri ?? ''));
+        expect(cache.getOrCreate.mock.calls[0]?.[1].selectedIds).toEqual([appId(2)]);
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('focuses the union of selected app folders and app.json files', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        await controller.initialize();
+        await controller.focus([Uri.parse(catalog.roots[2]?.uri ?? ''), Uri.parse(catalog.roots[1]?.manifestUri ?? ''), Uri.parse(catalog.roots[1]?.uri ?? '')]);
+        expect(cache.getOrCreate.mock.calls[0]?.[1].selectedIds).toEqual([appId(2), appId(3)]);
+        expect(window.showQuickPick).not.toHaveBeenCalled();
+    });
+
+    it('rejects a selection that contains an unlisted folder, a non-URI item or nothing', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        await controller.initialize();
+        await controller.focus([Uri.parse(catalog.roots[1]?.uri ?? ''), Uri.parse('file:///repo/nested/Unlisted')]);
+        expect(window.showErrorMessage).toHaveBeenLastCalledWith('AL Workspace Focus: file:///repo/nested/Unlisted is not an app folder or app.json listed directly in the original workspace. Add its app folder to the original workspace first.', 'Show Log');
+        await controller.focus([Uri.parse(catalog.roots[1]?.uri ?? ''), 'not a URI']);
+        await controller.focus([]);
+        await controller.focus(Uri.parse(catalog.roots[4]?.uri ?? ''));
+        expect(window.showErrorMessage).toHaveBeenCalledTimes(4);
+        expect(cache.getOrCreate).not.toHaveBeenCalled();
+        expect(openCalls()).toHaveLength(0);
+    });
+});
+
+describe('Git branch recording', () => {
+    it('records the opened selection before reopening the window', async () => {
+        const recorder = recorderFixture();
+        const { controller, catalog, focus } = controllerFixture(false, recorder);
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.uri ?? ''));
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(catalog.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false });
+        expect(recorder.record.mock.invocationCallOrder[0]).toBeLessThan(openCallOrder() ?? 0);
+    });
+
+    it('records an identical active focus without reopening it', async () => {
+        const recorder = recorderFixture();
+        const { controller, catalog, focus } = controllerFixture(true, recorder);
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(openCalls()).toHaveLength(0);
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(focus.metadata.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false });
+    });
+
+    it('records nothing when the focus is cancelled at the warning dialog', async () => {
+        const recorder = recorderFixture();
+        const { controller, cache, catalog } = controllerFixture(false, recorder);
+        warnOnGenerate(cache);
+        window.showWarningMessage.mockResolvedValue(undefined);
+        await controller.initialize();
+        await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(recorder.record).not.toHaveBeenCalled();
+        expect(openCalls()).toHaveLength(0);
+    });
+});
+
+describe('opening a remembered Git branch focus', () => {
+    it('opens the remembered apps the branch still lists with the remembered options', async () => {
+        const recorder = recorderFixture();
+        const { controller, cache, log } = controllerFixture(true, recorder);
+        await controller.initialize();
+        await controller.openRememberedFocus('feature/x', { selectedIds: [appId(3), appId(99)], includeTests: true });
+        expect(window.withProgress.mock.calls[0]?.[0]).toMatchObject({ title: 'AL Workspace Focus: Focus for branch feature/x' });
+        expect(cache.getOrCreate.mock.calls[0]?.[1].selectedIds).toEqual([appId(3)]);
+        expect(cache.getOrCreate.mock.calls[0]?.[1].options).toEqual({ includeTests: true });
+        expect(log.warn).toHaveBeenCalledWith('1 app(s) remembered for Git branch feature/x are not listed in the original workspace on this branch and were left out.');
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String), { selectedIds: [appId(3)], includeTests: true });
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('keeps and remembers the current focus when none of the remembered apps are listed', async () => {
+        const recorder = recorderFixture();
+        const { controller, cache, focus } = controllerFixture(true, recorder);
+        await controller.initialize();
+        await controller.openRememberedFocus('main', { selectedIds: [appId(99)], includeTests: false });
+        expect(cache.getOrCreate).not.toHaveBeenCalled();
+        expect(openCalls()).toHaveLength(0);
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(focus.metadata.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false });
+    });
+
+    it('does not interrupt a running focus operation', async () => {
+        const { controller, files, cache, catalog } = controllerFixture(true);
+        await controller.initialize();
+        const pending = deferred<WorkspaceCatalog>();
+        files.load.mockReturnValueOnce(pending.promise);
+        const running = controller.focus(Uri.parse(catalog.roots[2]?.manifestUri ?? ''));
+        await controller.openRememberedFocus('main', { selectedIds: [appId(1)], includeTests: false });
+        pending.resolve(catalog);
+        await running;
+        expect(cache.getOrCreate).toHaveBeenCalledOnce();
+        expect(cache.getOrCreate.mock.calls[0]?.[1].selectedIds).toEqual([appId(3)]);
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('does nothing outside an intact focus', async () => {
+        const { controller, cache, files, focus } = controllerFixture(true);
+        cache.recognize.mockResolvedValue({ candidate: true, active: { ...focus, modified: true }, diagnostic: 'Modified cache retained' });
+        await controller.initialize();
+        await controller.openRememberedFocus('main', { selectedIds: [appId(3)], includeTests: false });
+        expect(files.load).not.toHaveBeenCalled();
+        expect(window.withProgress).not.toHaveBeenCalled();
     });
 });

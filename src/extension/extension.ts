@@ -2,6 +2,9 @@ import * as vscode from 'vscode';
 
 import { FocusError, isRecord } from '../shared/focusTypes';
 import { FOCUS_MCP_PROVIDER, FOCUS_READY_CONTEXT } from '../shared/settings';
+import { AppFolderContext } from '../services/appFolders';
+import { BranchFocus } from '../services/branchFocus';
+import { BranchMemoryStore } from '../services/branchMemoryStore';
 import { FocusCache } from '../services/focusCache';
 import { FocusController } from '../services/focusController';
 import { FocusMcpProvider } from '../services/focusMcp';
@@ -35,17 +38,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const uris = new WorkspaceUris(filesystemHost(base));
     const cache = new FocusCache(uris);
     const files = new WorkspaceFiles(uris);
-    const controller = new FocusController(cache, files, uris, log, status, ids);
-    context.subscriptions.push(controller);
+    const branches = new BranchFocus(new BranchMemoryStore(uris, log), uris, log);
+    const controller = new FocusController(cache, files, uris, log, status, ids, branches);
+    const appFolders = new AppFolderContext(log);
+    context.subscriptions.push(controller, branches, appFolders);
     await controller.initialize();
     context.subscriptions.push(
-        vscode.commands.registerCommand(ids.focus, (resource: unknown) => controller.focus(resource)),
+        // Explorer passes the clicked item and the whole selection; other menus pass a non-array second argument.
+        vscode.commands.registerCommand(ids.focus, (resource: unknown, selected: unknown) => controller.focus(Array.isArray(selected) && selected.length > 1 ? selected : resource)),
         vscode.commands.registerCommand(ids.unfocus, () => controller.unfocus()),
         vscode.commands.registerCommand(ids.refresh, () => controller.refresh()),
         vscode.workspace.onDidGrantWorkspaceTrust(() => controller.updateAvailability()),
         vscode.workspace.onDidChangeWorkspaceFolders(() => controller.updateAvailability())
     );
+    await appFolders.update();
     await controller.updateAvailability();
+    branches.start(controller);
 
     const mcp = new FocusMcpProvider(() => controller.intactFocus, cache, uris, log);
     context.subscriptions.push(mcp);

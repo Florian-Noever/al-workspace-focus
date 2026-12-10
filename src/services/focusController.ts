@@ -3,11 +3,12 @@ import * as vscode from 'vscode';
 import { resolveFocus } from '../al/dependencyGraph';
 import { FocusError } from '../shared/focusTypes';
 import { errorMessage } from '../shared/errors';
-import { CONFIGURATION_SECTION, FOCUS_READY_CONTEXT, INCLUDE_TESTS_SETTING, SHOW_STARTUP_NOTIFICATION_SETTING } from '../shared/settings';
+import { CONFIGURATION_SECTION, FOCUS_READY_CONTEXT, INCLUDE_TESTS_SETTING, SHOW_FOCUS_WARNINGS_SETTING, SHOW_STARTUP_NOTIFICATION_SETTING } from '../shared/settings';
 import { currentOrigin } from './workspaceOrigin';
 
 import type { ActiveFocus, App, CacheRecognition, Diagnostic, FocusSelection, WorkspaceCatalog, WorkspaceOrigin } from '../shared/focusTypes';
 import type { FocusOptions } from '../shared/settings';
+import type { RememberedSelection } from '../workspace/branchMemory';
 import type { FocusCache } from './focusCache';
 import type { WorkspaceFiles } from './workspaceFiles';
 import type { WorkspaceUris } from './workspaceOrigin';
@@ -17,6 +18,15 @@ export interface CommandIds {
     readonly unfocus: string;
     readonly refresh: string;
 }
+
+/** Remembers a focus that is about to open for the current Git branch. Implementations never throw. */
+export interface SelectionRecorder {
+    record(origin: WorkspaceOrigin, sourceKey: string, selection: RememberedSelection): Promise<void>;
+}
+
+const CONTINUE_FOCUS = 'Continue Focus';
+const DONT_SHOW_AGAIN = 'Don\'t Show Again';
+const SHOW_LOG = 'Show Log';
 
 interface AppQuickPickItem extends vscode.QuickPickItem {
     readonly app: App;
@@ -35,7 +45,7 @@ export class FocusController implements vscode.Disposable {
     private availabilityRevision = 0;
     private availabilityUpdate: Promise<void> = Promise.resolve();
 
-    public constructor(private readonly cache: Pick<FocusCache, 'recognize' | 'getOrCreate' | 'inputHash'>, private readonly files: Pick<WorkspaceFiles, 'load' | 'assertCatalogSaved'>, private readonly uris: Pick<WorkspaceUris, 'same' | 'validate' | 'validateOrigin'>, private readonly log: FocusLog, private readonly status: FocusStatus, private readonly commands: CommandIds) {}
+    public constructor(private readonly cache: Pick<FocusCache, 'recognize' | 'getOrCreate' | 'inputHash'>, private readonly files: Pick<WorkspaceFiles, 'load' | 'assertCatalogSaved'>, private readonly uris: Pick<WorkspaceUris, 'same' | 'validate' | 'validateOrigin'>, private readonly log: FocusLog, private readonly status: FocusStatus, private readonly commands: CommandIds, private readonly recorder?: SelectionRecorder) {}
 
     public get intactFocus(): ActiveFocus | null {
         const active = this.recognition.active;
@@ -141,7 +151,7 @@ export class FocusController implements vscode.Disposable {
             }
             this.startupNotified = true;
             // Notification promises settle on dismissal, so they must not delay activation.
-            Promise.resolve(vscode.window.showInformationMessage('AL Workspace Focus is ready. Open or reopen the app.json context menu to focus on an app.')).catch((error: unknown) => {
+            Promise.resolve(vscode.window.showInformationMessage('AL Workspace Focus is ready. Open or reopen the context menu of an app folder or app.json to focus on an app.')).catch((error: unknown) => {
                 this.reportError('Showing startup notification', error);
             });
         } catch (error) {
@@ -236,16 +246,26 @@ export class FocusController implements vscode.Disposable {
         }
     }
 
+    // Explorer passes every selected item; each must be a listed app root folder or its root app.json.
+    private resourceApps(catalog: WorkspaceCatalog, resource: unknown): readonly string[] {
+        const resources: readonly unknown[] = Array.isArray(resource) ? resource : [resource];
+        if (resources.length === 0 || !resources.every((item): item is vscode.Uri => item instanceof vscode.Uri)) {
+            throw new FocusError('invalid-resource', 'Run Focus from the command palette or from the context menu of a listed app folder or its app.json.');
+        }
+        const ids = new Set<string>();
+        for (const item of resources) {
+            const app = catalog.apps.find(candidate => this.uris.same(vscode.Uri.parse(candidate.root.manifestUri, true), item) || this.uris.same(vscode.Uri.parse(candidate.root.uri, true), item));
+            if (app === undefined) {
+                throw new FocusError('unlisted-app', `${item.toString()} is not an app folder or app.json listed directly in the original workspace. Add its app folder to the original workspace first.`);
+            }
+            ids.add(app.manifest.id);
+        }
+        return [...ids];
+    }
+
     private async pickApps(catalog: WorkspaceCatalog, resource: unknown, options: FocusOptions, signal: AbortSignal, token: vscode.CancellationToken): Promise<readonly string[] | null> {
         if (resource !== undefined) {
-            if (!(resource instanceof vscode.Uri)) {
-                throw new FocusError('invalid-resource', 'Run Focus from the command palette or the context menu of a listed root app.json.');
-            }
-            const app = catalog.apps.find(candidate => this.uris.same(vscode.Uri.parse(candidate.root.manifestUri, true), resource));
-            if (app === undefined) {
-                throw new FocusError('unlisted-app', 'This app.json does not belong directly to a root listed in the original workspace. Add its app folder to the original workspace first.');
-            }
-            return [app.manifest.id];
+            return this.resourceApps(catalog, resource);
         }
         const selectedIds = new Set(this.recognition.active?.metadata.selectedIds ?? []);
         const items: AppQuickPickItem[] = catalog.apps.map(app => ({
@@ -278,13 +298,30 @@ export class FocusController implements vscode.Disposable {
             this.log.warn(`${diagnostic.code}${diagnostic.location === undefined ? '' : ` at ${diagnostic.location}`}: ${diagnostic.message}`);
         }
         this.checkCurrent(signal);
-        const detail = unique.slice(0, 6).map(diagnostic => `${diagnostic.location ?? diagnostic.code}: ${diagnostic.message}`).join('\n\n') + (unique.length > 6 ? '\n\nAll warnings are available in the AL Workspace Focus log.' : '');
-        const action = await vscode.window.showWarningMessage(`The focus has ${unique.length.toString()} warning(s). Review paths, dependencies and test matches before opening it.`, { modal: true, detail }, 'Continue Focus', 'Show Log');
-        this.checkCurrent(signal);
-        if (action === 'Show Log') {
-            this.log.show();
+        if (!this.booleanSetting(SHOW_FOCUS_WARNINGS_SETTING, true)) {
+            this.log.info(`Opening without the warning dialog because ${CONFIGURATION_SECTION}.${SHOW_FOCUS_WARNINGS_SETTING} is off; the ${unique.length.toString()} warning(s) are listed above.`);
+            return true;
         }
-        return action === 'Continue Focus';
+        const detail = unique.slice(0, 6).map(diagnostic => `${diagnostic.location ?? diagnostic.code}: ${diagnostic.message}`).join('\n\n') + (unique.length > 6 ? '\n\nAll warnings are available in the AL Workspace Focus log.' : '');
+        const action = await vscode.window.showWarningMessage(`The focus has ${unique.length.toString()} warning(s). Review paths, dependencies and test matches before opening it.`, { modal: true, detail }, CONTINUE_FOCUS, DONT_SHOW_AGAIN, SHOW_LOG);
+        this.checkCurrent(signal);
+        if (action === SHOW_LOG) {
+            this.log.show();
+        } else if (action === DONT_SHOW_AGAIN) {
+            await this.hideFocusWarnings();
+            this.checkCurrent(signal);
+        }
+        return action === CONTINUE_FOCUS || action === DONT_SHOW_AGAIN;
+    }
+
+    // Choosing the button continues this focus, so a failed settings write is reported without cancelling it.
+    private async hideFocusWarnings(): Promise<void> {
+        try {
+            await vscode.workspace.getConfiguration(CONFIGURATION_SECTION).update(SHOW_FOCUS_WARNINGS_SETTING, false, vscode.ConfigurationTarget.Global);
+            this.log.info(`Focus warnings no longer open a dialog. Turn ${CONFIGURATION_SECTION}.${SHOW_FOCUS_WARNINGS_SETTING} back on in your User settings to review them before a focus opens.`);
+        } catch (error) {
+            this.reportError('Saving the focus warning preference', error);
+        }
     }
 
     private async generateAndOpen(catalog: WorkspaceCatalog, selectedIds: readonly string[], options: FocusOptions, signal: AbortSignal): Promise<void> {
@@ -301,6 +338,7 @@ export class FocusController implements vscode.Disposable {
             this.recognition = { candidate: true, active: generated.active, diagnostic: null };
             await this.render(signal);
             this.checkCurrent(signal);
+            await this.remember(generated.active, signal);
             this.reusedFocus.fire();
             this.log.info('The identical focus is already active; no files were rewritten and the window was not reopened.');
             return;
@@ -314,7 +352,18 @@ export class FocusController implements vscode.Disposable {
         this.requireTrust();
         this.checkCurrent(signal);
         this.log.info(`${generated.hit ? 'Reusing' : 'Opening'} a validated focus with ${selection.apps.length.toString()} apps and ${selection.roots.length.toString()} roots.`);
+        // The extension host stops when the window reopens, so the branch memory is written first.
+        await this.remember(generated.active, signal);
         await vscode.commands.executeCommand('vscode.openFolder', target, { forceReuseWindow: true, noRecentEntry: true });
+    }
+
+    private async remember(focus: ActiveFocus, signal: AbortSignal): Promise<void> {
+        if (this.recorder === undefined) {
+            return;
+        }
+        const { origin, sourceKey, selectedIds, options } = focus.metadata;
+        await this.recorder.record(origin, sourceKey, { selectedIds, includeTests: options.includeTests });
+        this.checkCurrent(signal);
     }
 
     private async verifyInputs(origin: WorkspaceOrigin, selection: FocusSelection, expectedHash: string, fingerprint: string, signal: AbortSignal): Promise<WorkspaceCatalog> {
@@ -350,6 +399,30 @@ export class FocusController implements vscode.Disposable {
             }
             const catalog = await this.files.load(active.metadata.origin, signal);
             await this.generateAndOpen(catalog, active.metadata.selectedIds, active.metadata.options, signal);
+        });
+    }
+
+    /** Opens the focus remembered for a Git branch that was just checked out in this focused window. */
+    public async openRememberedFocus(branch: string, remembered: RememberedSelection): Promise<void> {
+        const active = this.intactFocus;
+        if (this.operation !== null || active === null) {
+            this.log.debug(`Not opening the focus remembered for Git branch ${branch}: ${active === null ? 'this window no longer shows an intact focus' : 'another focus operation is running'}.`);
+            return;
+        }
+        await this.run(`Focus for branch ${branch}`, async signal => {
+            this.requireTrust();
+            const catalog = await this.files.load(active.metadata.origin, signal);
+            this.checkCurrent(signal);
+            const listed = remembered.selectedIds.filter(id => catalog.byId.has(id));
+            if (listed.length < remembered.selectedIds.length) {
+                this.log.warn(`${(remembered.selectedIds.length - listed.length).toString()} app(s) remembered for Git branch ${branch} are not listed in the original workspace on this branch and were left out.`);
+            }
+            if (listed.length === 0) {
+                this.log.info(`Keeping the current focus for Git branch ${branch} because none of its remembered apps are listed.`);
+                await this.remember(active, signal);
+                return;
+            }
+            await this.generateAndOpen(catalog, listed, { includeTests: remembered.includeTests }, signal);
         });
     }
 

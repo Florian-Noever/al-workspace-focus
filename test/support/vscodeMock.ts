@@ -80,6 +80,14 @@ export class ThemeColor {
     }
 }
 
+export class RelativePattern {
+    public readonly baseUri: Uri;
+
+    public constructor(base: Uri, public readonly pattern: string) {
+        this.baseUri = base;
+    }
+}
+
 export class FileSystemError extends Error {
     public readonly code: string;
 
@@ -95,6 +103,7 @@ export class FileSystemError extends Error {
 
 export const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 export const ProgressLocation = { Notification: 15 };
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 };
 export const StatusBarAlignment = { Left: 1, Right: 2 };
 export const UIKind = { Desktop: 1, Web: 2 };
 export const env = { uiKind: UIKind.Desktop };
@@ -153,11 +162,92 @@ export const contextKeys = new Map<string, unknown>();
 const cancellationListeners = new Set<(value: undefined) => void>();
 const trustListeners = new Set<() => void>();
 const folderListeners = new Set<() => void>();
+const configurationListeners = new Set<(event: ConfigurationChange) => void>();
+const windowStateListeners = new Set<(state: { readonly focused: boolean }) => void>();
 let cancelled = false;
 
-function subscribe(listeners: Set<() => void>, listener: () => void): { dispose(): void } {
+interface ConfigurationChange {
+    affectsConfiguration(section: string): boolean;
+}
+
+type FileEvent = 'create' | 'change' | 'delete';
+
+interface MockWatcher {
+    readonly pattern: string | RelativePattern;
+    readonly ignored: ReadonlySet<FileEvent>;
+    readonly events: Readonly<Record<FileEvent, EventEmitter<Uri>>>;
+}
+
+const watchers = new Set<MockWatcher>();
+
+function subscribe<T extends unknown[]>(listeners: Set<(...args: T) => void>, listener: (...args: T) => void): { dispose(): void } {
     listeners.add(listener);
     return { dispose: () => { listeners.delete(listener); } };
+}
+
+/** Stores a setting and notifies configuration listeners, like a settings edit in VS Code. */
+export function changeSetting(key: string, value: unknown): void {
+    if (value === undefined) {
+        configuration.delete(key);
+    } else {
+        configuration.set(key, value);
+    }
+    const event: ConfigurationChange = { affectsConfiguration: section => key === section || key.startsWith(`${section}.`) };
+    for (const listener of configurationListeners) {
+        listener(event);
+    }
+}
+
+function updateConfiguration(key: string, value: unknown, _target?: unknown): Promise<void> {
+    changeSetting(key, value);
+    return Promise.resolve();
+}
+
+/** Records `getConfiguration(section).update(key, ...)` calls with the full setting key. */
+export const configurationUpdate = vi.fn(updateConfiguration);
+
+export function changeWindowState(focused: boolean): void {
+    for (const listener of windowStateListeners) {
+        listener({ focused });
+    }
+}
+
+function createFileSystemWatcher(pattern: string | RelativePattern, ignoreCreate = false, ignoreChange = false, ignoreDelete = false) {
+    const ignored = new Set<FileEvent>([...(ignoreCreate ? ['create' as const] : []), ...(ignoreChange ? ['change' as const] : []), ...(ignoreDelete ? ['delete' as const] : [])]);
+    const watcher: MockWatcher = { pattern, ignored, events: { create: new EventEmitter<Uri>(), change: new EventEmitter<Uri>(), delete: new EventEmitter<Uri>() } };
+    watchers.add(watcher);
+    return {
+        onDidCreate: watcher.events.create.event,
+        onDidChange: watcher.events.change.event,
+        onDidDelete: watcher.events.delete.event,
+        dispose: (): void => {
+            watchers.delete(watcher);
+            for (const emitter of Object.values(watcher.events)) {
+                emitter.dispose();
+            }
+        }
+    };
+}
+
+// Supports the two forms the extension uses: `**/<file name>` and a relative pattern naming one file.
+function watches(pattern: string | RelativePattern, uri: Uri): boolean {
+    if (typeof pattern === 'string') {
+        return pattern.startsWith('**/') && uri.path.endsWith(`/${pattern.slice(3)}`);
+    }
+    return Uri.joinPath(pattern.baseUri, pattern.pattern).toString() === uri.toString();
+}
+
+/** Delivers a file event to every live watcher whose pattern matches and that does not ignore the event kind. */
+export function fireFileEvent(kind: FileEvent, uri: Uri): void {
+    for (const watcher of [...watchers]) {
+        if (!watcher.ignored.has(kind) && watches(watcher.pattern, uri)) {
+            watcher.events[kind].fire(uri);
+        }
+    }
+}
+
+export function watcherCount(): number {
+    return watchers.size;
 }
 
 export function grantWorkspaceTrust(): void {
@@ -255,12 +345,13 @@ function deleteMemoryFile(uri: Uri, _options?: unknown): Promise<void> {
     return Promise.resolve();
 }
 
-function renameMemoryFile(from: Uri, to: Uri, _options?: unknown): Promise<void> {
+function renameMemoryFile(from: Uri, to: Uri, options?: { readonly overwrite?: boolean }): Promise<void> {
     const entry = memory.get(from.toString());
     if (entry === undefined) {
         return Promise.reject(FileSystemError.FileNotFound());
     }
-    if (memory.has(to.toString())) {
+    const existing = memory.get(to.toString());
+    if (existing !== undefined && (options?.overwrite !== true || (existing.type & FileType.Directory) !== 0)) {
         return Promise.reject(new FileSystemError('FileExists'));
     }
     memory.set(to.toString(), entry);
@@ -275,6 +366,8 @@ export const workspace = {
     isTrusted: true,
     onDidGrantWorkspaceTrust: (listener: () => void) => subscribe(trustListeners, listener),
     onDidChangeWorkspaceFolders: (listener: () => void) => subscribe(folderListeners, listener),
+    onDidChangeConfiguration: (listener: (event: ConfigurationChange) => void) => subscribe(configurationListeners, listener),
+    createFileSystemWatcher: vi.fn(createFileSystemWatcher),
     fs: {
         readFile: vi.fn(readMemoryFile),
         stat: vi.fn(readMemoryStat),
@@ -286,7 +379,8 @@ export const workspace = {
         rename: vi.fn(renameMemoryFile)
     },
     getConfiguration: (section: string) => ({
-        get: (key: string, fallback: unknown): unknown => configuration.get(`${section}.${key}`) ?? fallback
+        get: (key: string, fallback: unknown): unknown => configuration.get(`${section}.${key}`) ?? fallback,
+        update: (key: string, value: unknown, target?: unknown): Promise<void> => configurationUpdate(`${section}.${key}`, value, target)
     })
 };
 
@@ -315,9 +409,10 @@ export const window = {
     createStatusBarItem: vi.fn(() => statusBar),
     showInformationMessage: vi.fn((_message: string): Promise<string | undefined> => Promise.resolve(undefined)),
     showErrorMessage: vi.fn((): Promise<string | undefined> => Promise.resolve(undefined)),
-    showWarningMessage: vi.fn((): Promise<string | undefined> => Promise.resolve('Continue Focus')),
+    showWarningMessage: vi.fn((_message: string, ..._items: unknown[]): Promise<string | undefined> => Promise.resolve('Continue Focus')),
     showOpenDialog: vi.fn((_options: unknown): Promise<readonly Uri[] | undefined> => Promise.resolve(undefined)),
     showQuickPick: vi.fn((_items: readonly unknown[]): Promise<readonly unknown[] | undefined> => Promise.resolve(undefined)),
+    onDidChangeWindowState: (listener: (state: { readonly focused: boolean }) => void) => subscribe(windowStateListeners, listener),
     withProgress: vi.fn(async (_options: unknown, work: (progress: { report(value: unknown): void }, cancellation: typeof token) => Promise<unknown>): Promise<unknown> => work({ report: vi.fn<(value: unknown) => void>() }, token))
 };
 
@@ -342,6 +437,11 @@ export function resetVscode(): void {
     cancellationListeners.clear();
     trustListeners.clear();
     folderListeners.clear();
+    configurationListeners.clear();
+    windowStateListeners.clear();
+    watchers.clear();
+    configurationUpdate.mockReset().mockImplementation(updateConfiguration);
+    workspace.createFileSystemWatcher.mockReset().mockImplementation(createFileSystemWatcher);
     env.uiKind = UIKind.Desktop;
     lm.registerMcpServerDefinitionProvider.mockClear();
     workspace.workspaceFile = undefined;

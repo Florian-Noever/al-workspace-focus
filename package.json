@@ -75,6 +75,11 @@
                     "command": "alWorkspaceFocus.focus",
                     "when": "resourceFilename == app.json && alWorkspaceFocus.ready",
                     "group": "alWorkspaceFocus@1"
+                },
+                {
+                    "command": "alWorkspaceFocus.focus",
+                    "when": "explorerResourceIsFolder && resourcePath in alWorkspaceFocus.appFolders && alWorkspaceFocus.ready",
+                    "group": "alWorkspaceFocus@1"
                 }
             ],
             "editor/context": [
@@ -105,7 +110,19 @@
                     "type": "boolean",
                     "default": true,
                     "scope": "window",
-                    "markdownDescription": "Show a notification once per extension activation after Focus availability has been published to the UI. Open or reopen the app.json context menu after the message. This does not mean AL project loading has finished."
+                    "markdownDescription": "Show a notification once per extension activation after Focus availability has been published to the UI. Open or reopen the context menu of an app folder or app.json after the message. This does not mean AL project loading has finished."
+                },
+                "alWorkspaceFocus.showFocusWarnings": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "window",
+                    "markdownDescription": "Show a confirmation dialog listing dependency, path, test-match and cache warnings before a focus opens. When off, focuses open without the dialog and warnings are only written to the **AL Workspace Focus** log. Choosing **Don't Show Again** in the dialog turns this off in your User settings."
+                },
+                "alWorkspaceFocus.rememberFocusForGitBranches": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "window",
+                    "markdownDescription": "Remember the focus used on each Git branch of the repository that contains the original workspace. While a focused workspace is open, checking out a branch with a remembered focus reopens the window with that focus; a branch without one keeps the current focus and remembers it. Detached HEADs are ignored. Remembered focuses are stored in `.focussed` beside the original workspace."
                 }
             }
         },
