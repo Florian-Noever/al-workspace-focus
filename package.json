@@ -122,7 +122,7 @@
                     "type": "boolean",
                     "default": false,
                     "scope": "window",
-                    "markdownDescription": "Remember the focus used on each Git branch of the repository that contains the original workspace. While a focused workspace is open, checking out a branch with a remembered focus reopens the window with that focus; a branch without one keeps the current focus and remembers it. Detached HEADs are ignored. Remembered focuses are stored in `.focussed` beside the original workspace."
+                    "markdownDescription": "Remember for each Git branch of the repository that contains the original workspace whether it was last used with a focus, and with which one. Checking out a branch, in a focused window or in the original workspace, reopens the window with the focus last used on it, or with the original workspace if it was last used without a focus; a branch not used yet keeps the current window. The original workspace only follows branches once a focus was remembered for it. Detached HEADs are ignored. Remembered branches are stored in `.focussed` beside the original workspace."
                 }
             }
         },

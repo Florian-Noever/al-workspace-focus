@@ -2,32 +2,43 @@ import * as vscode from 'vscode';
 
 import { errorMessage } from '../shared/errors';
 import { CONFIGURATION_SECTION, REMEMBER_BRANCH_FOCUS_CONFIGURATION, REMEMBER_BRANCH_FOCUS_SETTING } from '../shared/settings';
-import { findRemembered, rememberBranch, sameSelection } from '../workspace/branchMemory';
+import { EMPTY_BRANCH_MEMORY, findRemembered, rememberBranch, rememberedSelection, sameFocus } from '../workspace/branchMemory';
+import { originSourceKey } from './cacheFolders';
 import { BranchWatcher, locateHead, readBranch } from './gitBranch';
 import { originDirectory } from './workspaceOrigin';
 
-import type { ActiveFocus, WorkspaceOrigin } from '../shared/focusTypes';
-import type { RememberedSelection } from '../workspace/branchMemory';
+import type { WorkspaceOrigin } from '../shared/focusTypes';
+import type { RememberedBranch, RememberedSelection } from '../workspace/branchMemory';
 import type { BranchMemoryStore } from './branchMemoryStore';
-import type { SelectionRecorder } from './focusController';
+import type { BranchRecorder, BranchWindow } from './focusController';
 import type { WorkspaceUris } from './workspaceOrigin';
 
 export interface BranchFocusTarget {
-    readonly intactFocus: ActiveFocus | null;
+    /** This window's original workspace and intact focus; null while it shows a modified or unrecognized focus. */
+    readonly branchWindow: BranchWindow | null;
     openRememberedFocus(branch: string, remembered: RememberedSelection): Promise<void>;
+    unfocusForBranch(branch: string): Promise<void>;
+}
+
+interface WindowState {
+    readonly origin: WorkspaceOrigin;
+    readonly sourceKey: string;
+    /** The focus this window shows, or null in the original workspace. */
+    readonly focus: RememberedSelection | null;
 }
 
 type BranchLog = Pick<vscode.LogOutputChannel, 'info' | 'warn' | 'debug'>;
 
 /**
- * Remembers the focus used on each Git branch of the original workspace's repository and, in an intact focused
- * window, opens the remembered focus when another branch is checked out.
+ * Remembers for each Git branch of the original workspace's repository whether it was last used with a focus, and
+ * with which one, and restores that when the branch is checked out again, in a focused or the original window.
  */
-export class BranchFocus implements SelectionRecorder, vscode.Disposable {
+export class BranchFocus implements BranchRecorder, vscode.Disposable {
     private readonly subscriptions: vscode.Disposable[] = [];
     private target: BranchFocusTarget | null = null;
     private watcher: BranchWatcher | null = null;
     private session = 0;
+    private opened = 0;
     private pending: Promise<void> = Promise.resolve();
     private disposed = false;
     private invalidSettingReported = false;
@@ -75,21 +86,24 @@ export class BranchFocus implements SelectionRecorder, vscode.Disposable {
         return false;
     }
 
-    public async record(origin: WorkspaceOrigin, sourceKey: string, selection: RememberedSelection): Promise<void> {
-        if (this.disposed || !this.enabled()) {
+    public async record(origin: WorkspaceOrigin, sourceKey: string, focus: RememberedSelection | null): Promise<void> {
+        if (this.disposed || !vscode.workspace.isTrusted || !this.enabled()) {
             return;
         }
         try {
             const location = await locateHead(originDirectory(origin), this.uris);
             const branch = location === null ? null : await readBranch(location.head);
             if (branch === null) {
-                this.log.debug('No Git branch is checked out for the original workspace; the focus was not remembered.');
+                this.log.debug('No Git branch is checked out for the original workspace; nothing was remembered.');
                 return;
             }
-            await this.store.update(origin, sourceKey, entries => rememberBranch(entries, branch, selection, Date.now()));
-            this.log.info(`Remembered this focus for Git branch ${branch}.`);
+            // Leaving a focus only updates a workspace whose branches are already remembered.
+            const written = await this.store.update(origin, sourceKey, memory => memory === null && focus === null ? null : rememberBranch(memory ?? EMPTY_BRANCH_MEMORY, branch, focus, Date.now()));
+            if (written) {
+                this.log.info(focus === null ? `Remembered that Git branch ${branch} is used without a focus.` : `Remembered this focus for Git branch ${branch}.`);
+            }
         } catch (error) {
-            this.log.warn(`Could not remember the focus for the current Git branch: ${errorMessage(error, 'unknown error')}`);
+            this.log.warn(`Could not remember how the current Git branch is used: ${errorMessage(error, 'unknown error')}`);
         }
     }
 
@@ -99,9 +113,21 @@ export class BranchFocus implements SelectionRecorder, vscode.Disposable {
         });
     }
 
-    private current(session: number): ActiveFocus | null {
-        const focus = this.target?.intactFocus ?? null;
-        return focus !== null && session === this.session && !this.disposed && vscode.workspace.isTrusted && this.enabled() ? focus : null;
+    private stale(session: number): boolean {
+        return session !== this.session || this.disposed;
+    }
+
+    private async windowState(session: number): Promise<WindowState | null> {
+        const window = this.stale(session) || !vscode.workspace.isTrusted || !this.enabled() ? null : this.target?.branchWindow ?? null;
+        if (window === null) {
+            return null;
+        }
+        if (window.focus !== null) {
+            const { origin, sourceKey } = window.focus.metadata;
+            return { origin, sourceKey, focus: rememberedSelection(window.focus.metadata) };
+        }
+        const sourceKey = await originSourceKey(window.origin);
+        return this.stale(session) ? null : { origin: window.origin, sourceKey, focus: null };
     }
 
     private restart(): void {
@@ -109,17 +135,21 @@ export class BranchFocus implements SelectionRecorder, vscode.Disposable {
         this.watcher?.dispose();
         this.watcher = null;
         this.enqueue(async () => {
-            const focus = this.current(session);
-            if (focus === null) {
+            const state = await this.windowState(session);
+            if (state === null) {
                 return;
             }
-            const location = await locateHead(originDirectory(focus.metadata.origin), this.uris);
+            // An original workspace is only followed once a focus was remembered for it, so other workspaces stay untouched.
+            if (state.focus === null && await this.store.read(state.origin, state.sourceKey) === null) {
+                return;
+            }
+            const location = await locateHead(originDirectory(state.origin), this.uris);
             if (location === null) {
                 this.log.info('The original workspace is not inside a Git repository; focuses are not remembered per branch.');
                 return;
             }
             const branch = await readBranch(location.head);
-            if (this.current(session) === null) {
+            if (this.stale(session)) {
                 return;
             }
             this.watcher = new BranchWatcher(location, branch, this.log, this.delay);
@@ -130,22 +160,42 @@ export class BranchFocus implements SelectionRecorder, vscode.Disposable {
     }
 
     private async sync(session: number, branch: string | null): Promise<void> {
-        const focus = this.current(session);
-        if (focus === null || branch === null) {
+        // A detached HEAD, for example during a rebase, keeps the branch that was checked out before.
+        if (branch === null) {
             return;
         }
-        const { origin, sourceKey } = focus.metadata;
-        const active: RememberedSelection = { selectedIds: focus.metadata.selectedIds, includeTests: focus.metadata.options.includeTests };
-        const remembered = findRemembered(await this.store.read(origin, sourceKey), branch);
-        if (this.current(session) === null) {
+        const state = await this.windowState(session);
+        if (state === null) {
             return;
         }
-        if (remembered === undefined) {
-            await this.store.update(origin, sourceKey, entries => findRemembered(entries, branch) === undefined ? rememberBranch(entries, branch, active, Date.now()) : null);
-            this.log.info(`Remembered the current focus for Git branch ${branch}.`);
-        } else if (!sameSelection(remembered, active)) {
-            this.log.info(`Git branch ${branch} has a remembered focus; opening it.`);
-            await this.target?.openRememberedFocus(branch, remembered);
+        // The first branch this window sees shows how the user opened it; later ones are checkouts to follow.
+        const opened = this.opened !== session;
+        const arrival: { remembered: RememberedBranch | null } = { remembered: null };
+        await this.store.update(state.origin, state.sourceKey, memory => {
+            if (memory === null && state.focus === null) {
+                return null;
+            }
+            const current = memory ?? EMPTY_BRANCH_MEMORY;
+            const remembered = findRemembered(current.branches, branch);
+            if (current.checkedOut !== null && current.checkedOut !== branch) {
+                // A branch that was never remembered keeps the state of this window.
+                arrival.remembered = remembered ?? null;
+                return rememberBranch(current, branch, remembered === undefined ? state.focus : remembered.focus, Date.now());
+            }
+            const unchanged = current.checkedOut === branch && (!opened || remembered !== undefined && sameFocus(remembered.focus, state.focus));
+            return unchanged ? null : rememberBranch(current, branch, state.focus, Date.now());
+        });
+        this.opened = session;
+        const remembered = arrival.remembered;
+        if (remembered === null || this.stale(session) || sameFocus(remembered.focus, state.focus)) {
+            return;
+        }
+        if (remembered.focus === null) {
+            this.log.info(`Git branch ${branch} was last used without a focus; reopening the original workspace.`);
+            await this.target?.unfocusForBranch(branch);
+        } else {
+            this.log.info(`Git branch ${branch} was last used with a focus; opening it.`);
+            await this.target?.openRememberedFocus(branch, remembered.focus);
         }
     }
 }

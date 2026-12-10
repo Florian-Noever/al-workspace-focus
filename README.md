@@ -14,7 +14,7 @@ Work on the AL apps you need without loading every app in your workspace. AL Wor
 - **Include matching test apps** with an optional setting.
 - **Return to your full workspace** with Unfocus.
 - **Keep your focus across reloads and restarts**, with no folder picker or manual workspace setup.
-- **Remember a focus per Git branch** with an optional setting, and switch to it when you check out the branch.
+- **Remember per Git branch** whether you last used it with a focus, with an optional setting, and restore that when you check out the branch.
 
 ---
 
@@ -38,13 +38,13 @@ If the new focus has dependency, path or test-match warnings, a dialog lists the
 
 ### Git branches
 
-Turn on `alWorkspaceFocus.rememberFocusForGitBranches` to keep a focus for each Git branch:
+Turn on `alWorkspaceFocus.rememberFocusForGitBranches` to remember for each Git branch whether you last used it with a focus, and with which one:
 
-- Whenever a focus opens, it is remembered for the branch that is checked out in the repository containing the original workspace file or folder.
-- In a focused window, checking out a branch with a remembered focus reopens the window with that focus. A branch without one keeps the current focus and remembers it.
-- Apps that a branch no longer lists are left out. A detached HEAD, for example during a rebase, is ignored.
+- Focus, Refresh and Unfocus are remembered for the branch that is checked out in the repository containing the original workspace file or folder. So is a window you open on that branch, for example the original workspace from the recent list.
+- Checking out a branch restores how you last used it, in a focused window as well as in the original workspace. A branch last used with a focus reopens the window with that focus; a branch last used without one reopens the original workspace. A branch you have not used yet keeps the current window and remembers it.
+- A checkout made while VS Code was closed is restored when the window opens. Apps that a branch no longer lists are left out. A detached HEAD, for example during a rebase, is ignored.
 
-Reopening the window closes integrated terminals. Worktrees and submodules are supported; repositories that use the reftable format are not. Remembered focuses are stored in the same `.focussed` folder as the focused workspaces.
+The original workspace only follows branches once a focus was remembered for it. Reopening the window closes integrated terminals. Worktrees and submodules are supported; repositories that use the reftable format are not. Remembered branches are stored in the same `.focussed` folder as the focused workspaces.
 
 ### MCP servers
 
@@ -63,7 +63,7 @@ Find these under **AL Workspace Focus** in VS Code Settings.
 | `alWorkspaceFocus.includeTests` | `false` | Include matching test apps for the production apps you select. |
 | `alWorkspaceFocus.showStartupNotification` | `true` | Show a message when Focus becomes available. |
 | `alWorkspaceFocus.showFocusWarnings` | `true` | Ask before opening a focus that has warnings. **Don't Show Again** in that dialog turns this off. |
-| `alWorkspaceFocus.rememberFocusForGitBranches` | `false` | Remember the focus for each Git branch and open it when the branch is checked out. |
+| `alWorkspaceFocus.rememberFocusForGitBranches` | `false` | Remember for each Git branch whether it was last used with a focus, and restore that when the branch is checked out. |
 
 ---
 

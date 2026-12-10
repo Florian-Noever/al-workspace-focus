@@ -13,7 +13,7 @@ export const FOCUS_MCP_PROVIDER = `${CONFIGURATION_SECTION}.inheritedMcp`;
 export const CACHE_FORMAT_VERSION = 2;
 export const BROWSER_CACHE_DIRECTORY = '.focussed';
 export const BRANCH_MEMORY_FILE = 'branches.json';
-export const BRANCH_MEMORY_VERSION = 1;
+export const BRANCH_MEMORY_VERSION = 2;
 export const TRANSFORM_VERSION = 1;
 export const PATH_POLICY = 'context-aware-v1';
 

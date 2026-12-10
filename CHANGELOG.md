@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With `alWorkspaceFocus.rememberFocusForGitBranches`, each Git branch also remembers when it was last used without a focus. Checking out a branch now restores how it was last used, from the original workspace too: a branch last used with a focus reopens the window with it, and a branch you unfocused on reopens the original workspace. Branches remembered by 1.1.0 are kept.
+
 ## 1.1.0
 
 - Add **Don't Show Again** to the focus warning dialog. It turns off the new `alWorkspaceFocus.showFocusWarnings` setting in your User settings, after which warnings are only written to the log.

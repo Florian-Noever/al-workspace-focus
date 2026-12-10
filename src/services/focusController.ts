@@ -4,6 +4,7 @@ import { resolveFocus } from '../al/dependencyGraph';
 import { FocusError } from '../shared/focusTypes';
 import { errorMessage } from '../shared/errors';
 import { CONFIGURATION_SECTION, FOCUS_READY_CONTEXT, INCLUDE_TESTS_SETTING, SHOW_FOCUS_WARNINGS_SETTING, SHOW_STARTUP_NOTIFICATION_SETTING } from '../shared/settings';
+import { rememberedSelection } from '../workspace/branchMemory';
 import { currentOrigin } from './workspaceOrigin';
 
 import type { ActiveFocus, App, CacheRecognition, Diagnostic, FocusSelection, WorkspaceCatalog, WorkspaceOrigin } from '../shared/focusTypes';
@@ -19,9 +20,15 @@ export interface CommandIds {
     readonly refresh: string;
 }
 
-/** Remembers a focus that is about to open for the current Git branch. Implementations never throw. */
-export interface SelectionRecorder {
-    record(origin: WorkspaceOrigin, sourceKey: string, selection: RememberedSelection): Promise<void>;
+/** Remembers for the current Git branch the focus that is about to open, or null when leaving a focus. Implementations never throw. */
+export interface BranchRecorder {
+    record(origin: WorkspaceOrigin, sourceKey: string, focus: RememberedSelection | null): Promise<void>;
+}
+
+/** A window's original workspace, with the intact focus the window shows, or null in the original workspace itself. */
+export interface BranchWindow {
+    readonly origin: WorkspaceOrigin;
+    readonly focus: ActiveFocus | null;
 }
 
 const CONTINUE_FOCUS = 'Continue Focus';
@@ -45,12 +52,28 @@ export class FocusController implements vscode.Disposable {
     private availabilityRevision = 0;
     private availabilityUpdate: Promise<void> = Promise.resolve();
 
-    public constructor(private readonly cache: Pick<FocusCache, 'recognize' | 'getOrCreate' | 'inputHash'>, private readonly files: Pick<WorkspaceFiles, 'load' | 'assertCatalogSaved'>, private readonly uris: Pick<WorkspaceUris, 'same' | 'validate' | 'validateOrigin'>, private readonly log: FocusLog, private readonly status: FocusStatus, private readonly commands: CommandIds, private readonly recorder?: SelectionRecorder) {}
+    public constructor(private readonly cache: Pick<FocusCache, 'recognize' | 'getOrCreate' | 'inputHash'>, private readonly files: Pick<WorkspaceFiles, 'load' | 'assertCatalogSaved'>, private readonly uris: Pick<WorkspaceUris, 'same' | 'validate' | 'validateOrigin'>, private readonly log: FocusLog, private readonly status: FocusStatus, private readonly commands: CommandIds, private readonly recorder?: BranchRecorder) {}
 
     public get intactFocus(): ActiveFocus | null {
         const active = this.recognition.active;
         const current = vscode.workspace.workspaceFile;
         return !this.disposed && active !== null && !active.modified && current !== undefined && this.uris.same(current, vscode.Uri.parse(active.workspaceUri, true)) ? active : null;
+    }
+
+    /** Null while this window shows a focus that is modified or unrecognized, or a workspace that Focus cannot use. */
+    public get branchWindow(): BranchWindow | null {
+        const focus = this.intactFocus;
+        if (focus !== null) {
+            return { origin: focus.metadata.origin, focus };
+        }
+        if (this.disposed || this.recognition.candidate || this.recognition.active !== null) {
+            return null;
+        }
+        try {
+            return { origin: currentOrigin(this.recognition, this.uris), focus: null };
+        } catch {
+            return null;
+        }
     }
 
     public dispose(): void {
@@ -338,7 +361,7 @@ export class FocusController implements vscode.Disposable {
             this.recognition = { candidate: true, active: generated.active, diagnostic: null };
             await this.render(signal);
             this.checkCurrent(signal);
-            await this.remember(generated.active, signal);
+            await this.remember(generated.active, rememberedSelection(generated.active.metadata), signal);
             this.reusedFocus.fire();
             this.log.info('The identical focus is already active; no files were rewritten and the window was not reopened.');
             return;
@@ -353,16 +376,15 @@ export class FocusController implements vscode.Disposable {
         this.checkCurrent(signal);
         this.log.info(`${generated.hit ? 'Reusing' : 'Opening'} a validated focus with ${selection.apps.length.toString()} apps and ${selection.roots.length.toString()} roots.`);
         // The extension host stops when the window reopens, so the branch memory is written first.
-        await this.remember(generated.active, signal);
+        await this.remember(generated.active, rememberedSelection(generated.active.metadata), signal);
         await vscode.commands.executeCommand('vscode.openFolder', target, { forceReuseWindow: true, noRecentEntry: true });
     }
 
-    private async remember(focus: ActiveFocus, signal: AbortSignal): Promise<void> {
+    private async remember(focus: ActiveFocus, selection: RememberedSelection | null, signal: AbortSignal): Promise<void> {
         if (this.recorder === undefined) {
             return;
         }
-        const { origin, sourceKey, selectedIds, options } = focus.metadata;
-        await this.recorder.record(origin, sourceKey, { selectedIds, includeTests: options.includeTests });
+        await this.recorder.record(focus.metadata.origin, focus.metadata.sourceKey, selection);
         this.checkCurrent(signal);
     }
 
@@ -402,24 +424,23 @@ export class FocusController implements vscode.Disposable {
         });
     }
 
-    /** Opens the focus remembered for a Git branch that was just checked out in this focused window. */
+    /** Opens the focus remembered for a Git branch that was just checked out, in a focused or the original window. */
     public async openRememberedFocus(branch: string, remembered: RememberedSelection): Promise<void> {
-        const active = this.intactFocus;
-        if (this.operation !== null || active === null) {
-            this.log.debug(`Not opening the focus remembered for Git branch ${branch}: ${active === null ? 'this window no longer shows an intact focus' : 'another focus operation is running'}.`);
+        const window = this.branchWindow;
+        if (this.operation !== null || window === null) {
+            this.log.debug(`Not opening the focus remembered for Git branch ${branch}: ${window === null ? 'this window shows neither an intact focus nor its original workspace' : 'another focus operation is running'}.`);
             return;
         }
         await this.run(`Focus for branch ${branch}`, async signal => {
             this.requireTrust();
-            const catalog = await this.files.load(active.metadata.origin, signal);
+            const catalog = await this.files.load(window.origin, signal);
             this.checkCurrent(signal);
             const listed = remembered.selectedIds.filter(id => catalog.byId.has(id));
             if (listed.length < remembered.selectedIds.length) {
                 this.log.warn(`${(remembered.selectedIds.length - listed.length).toString()} app(s) remembered for Git branch ${branch} are not listed in the original workspace on this branch and were left out.`);
             }
             if (listed.length === 0) {
-                this.log.info(`Keeping the current focus for Git branch ${branch} because none of its remembered apps are listed.`);
-                await this.remember(active, signal);
+                this.log.info(`Not opening the focus remembered for Git branch ${branch} because none of its apps are listed in the original workspace.`);
                 return;
             }
             await this.generateAndOpen(catalog, listed, { includeTests: remembered.includeTests }, signal);
@@ -427,7 +448,21 @@ export class FocusController implements vscode.Disposable {
     }
 
     public async unfocus(): Promise<void> {
-        await this.run('Unfocus', async signal => {
+        await this.reopenOriginal('Unfocus');
+    }
+
+    /** Reopens the original workspace because the Git branch that was just checked out was last used without a focus. */
+    public async unfocusForBranch(branch: string): Promise<void> {
+        const active = this.intactFocus;
+        if (this.operation !== null || active === null) {
+            this.log.debug(`Not leaving the focus for Git branch ${branch}: ${active === null ? 'this window no longer shows an intact focus' : 'another focus operation is running'}.`);
+            return;
+        }
+        await this.reopenOriginal(`Unfocus for branch ${branch}`);
+    }
+
+    private async reopenOriginal(label: string): Promise<void> {
+        await this.run(label, async signal => {
             const liveUri = vscode.workspace.workspaceFile;
             const recognition = await this.cache.recognize(liveUri?.toString(), signal);
             this.checkCurrent(signal);
@@ -452,6 +487,8 @@ export class FocusController implements vscode.Disposable {
                 throw new FocusError('missing-origin', `The original workspace or folder is unavailable at ${original.toString()}. Restore it or open its new location manually; caches are retained.`);
             }
             this.checkCurrent(signal);
+            // The extension host stops when the window reopens, so the branch memory is written first.
+            await this.remember(active, null, signal);
             this.log.info('Reopening the exact original workspace/folder URI. Completed focuses remain cached.');
             await vscode.commands.executeCommand('vscode.openFolder', original, { forceReuseWindow: true, noRecentEntry: true });
         });

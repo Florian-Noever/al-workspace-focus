@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import manifest from '../../package.json';
 import { resolveFocus } from '../../src/al/dependencyGraph';
 import { activate } from '../../src/extension/extension';
+import { originSourceKey } from '../../src/services/cacheFolders';
 import { FocusCache } from '../../src/services/focusCache';
 import { FocusController } from '../../src/services/focusController';
 import { filesystemHost, WorkspaceUris } from '../../src/services/workspaceOrigin';
 import { FOCUS_APP_FOLDERS_CONTEXT, FOCUS_MCP_CONTEXT, FOCUS_MCP_PROVIDER, FOCUS_READY_CONTEXT } from '../../src/shared/settings';
+import { serializeBranchMemory } from '../../src/workspace/branchMemory';
 import { appId, catalogFixture, rootFixture } from '../support/fixtures';
 import { changeWorkspaceFolders, commands, contextKeys, FileType, grantWorkspaceTrust, lm, memoryFiles, outputChannel, resetVscode, setFile, setSetting, token, Uri, window, workspace } from '../support/vscodeMock';
 
@@ -232,8 +234,26 @@ describe('activation readiness', () => {
         await activate(contextFixture());
         const memory = (): Uint8Array | undefined => [...memoryFiles()].find(([key]) => key.endsWith('/branches.json'))?.[1].bytes;
         await vi.waitFor(() => { expect(memory()).toBeDefined(); });
-        expect(JSON.parse(new TextDecoder().decode(memory()))).toMatchObject({ branches: [{ branch: 'main', selectedIds: [appId(1)], includeTests: false }] });
+        expect(JSON.parse(new TextDecoder().decode(memory()))).toMatchObject({ checkedOut: 'main', branches: [{ branch: 'main', focus: { selectedIds: [appId(1)], includeTests: false } }] });
         expect(commands.executeCommand.mock.calls.some(([id]) => id === 'vscode.openFolder')).toBe(false);
+    });
+
+    it('opens the focus a checked-out branch was last used with from the original workspace', async () => {
+        const { base, focus } = await focusedMcpFixture();
+        const original = Uri.joinPath(base, 'original.code-workspace');
+        workspace.workspaceFile = original;
+        setFile(Uri.joinPath(base, '.git'), '', FileType.Directory);
+        setFile(Uri.joinPath(base, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        const sourceKey = await originSourceKey({ kind: 'workspace', uri: original.toString(), label: 'original.code-workspace' });
+        const memory = Uri.joinPath(base, '.focussed', sourceKey, 'branches.json');
+        expect(memoryFiles().has(Uri.joinPath(memory, '..').toString())).toBe(true);
+        setFile(memory, serializeBranchMemory({ checkedOut: 'feature', branches: [{ branch: 'main', focus: { selectedIds: [appId(1)], includeTests: false }, updated: 1 }] }));
+        setSetting('alWorkspaceFocus.rememberFocusForGitBranches', true);
+        await activate(contextFixture());
+        await vi.waitFor(() => { expect(commands.executeCommand.mock.calls.some(([id]) => id === 'vscode.openFolder')).toBe(true); });
+        const target = commands.executeCommand.mock.calls.find(([id]) => id === 'vscode.openFolder')?.[1];
+        expect(target instanceof Uri ? target.toString() : null).toBe(focus.toString());
+        expect(JSON.parse(new TextDecoder().decode(memoryFiles().get(memory.toString())?.bytes))).toMatchObject({ checkedOut: 'main' });
     });
 
     it('still registers commands when the notification is disabled', async () => {

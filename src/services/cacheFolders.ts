@@ -4,6 +4,7 @@ import { digest, ensureDirectory, errorCode, normalizedUri, orMissing, randomTok
 import { FocusError } from '../shared/focusTypes';
 import { errorMessage } from '../shared/errors';
 import { BROWSER_CACHE_DIRECTORY } from '../shared/settings';
+import { sourceIdentity } from '../workspace/cacheInputs';
 import { filesystemHost, originDirectory } from './workspaceOrigin';
 
 import type { WorkspaceOrigin } from '../shared/focusTypes';
@@ -17,6 +18,11 @@ export function hostFingerprint(origin: WorkspaceOrigin): Promise<string> {
     // 0.5.x hashed the root after a string round trip; keeping it leaves existing fingerprints byte-identical.
     const root = normalizedUri(vscode.Uri.parse(cacheRoot(origin).toString(), true)).toString();
     return digest(JSON.stringify({ scheme: identity.scheme, authority: identity.authority, cacheRoot: root }));
+}
+
+/** Names the folder below .focussed that holds the focuses of one original workspace or folder. */
+export async function originSourceKey(origin: WorkspaceOrigin): Promise<string> {
+    return digest(sourceIdentity(origin, await hostFingerprint(origin)));
 }
 
 async function removeTemporary(uri: vscode.Uri, failure: unknown): Promise<void> {

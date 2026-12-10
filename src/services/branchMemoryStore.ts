@@ -4,15 +4,13 @@ import { ensureDirectory, isDirectory, orMissing, randomToken, readOptional, sam
 import { FocusError } from '../shared/focusTypes';
 import { errorMessage } from '../shared/errors';
 import { BRANCH_MEMORY_FILE } from '../shared/settings';
-import { MAX_BRANCH_MEMORY_BYTES, parseBranchMemory, serializeBranchMemory } from '../workspace/branchMemory';
+import { EMPTY_BRANCH_MEMORY, MAX_BRANCH_MEMORY_BYTES, parseBranchMemory, serializeBranchMemory } from '../workspace/branchMemory';
 import { isDigest } from '../workspace/cacheMetadata';
 import { cacheRoot, ensureCacheRoot } from './cacheFolders';
 
 import type { WorkspaceOrigin } from '../shared/focusTypes';
-import type { RememberedFocus } from '../workspace/branchMemory';
+import type { BranchMemory } from '../workspace/branchMemory';
 import type { WorkspaceUris } from './workspaceOrigin';
-
-type Entries = readonly RememberedFocus[];
 
 interface MemoryLocation {
     readonly root: vscode.Uri;
@@ -39,34 +37,50 @@ export class BranchMemoryStore {
         return { root, directory, file: vscode.Uri.joinPath(directory, BRANCH_MEMORY_FILE) };
     }
 
-    /** A missing, unreadable or invalid file counts as no remembered focuses; the next change rewrites it. */
-    public async read(origin: WorkspaceOrigin, sourceKey: string): Promise<Entries> {
-        const { root, directory, file } = this.location(origin, sourceKey);
+    /** Null when there is no file yet. Any error counts as an empty memory, so this never throws. */
+    public async read(origin: WorkspaceOrigin, sourceKey: string): Promise<BranchMemory | null> {
         try {
-            if (!await isDirectory(root) || !await isDirectory(directory)) {
-                return [];
-            }
-            const text = await readOptional(file, MAX_BRANCH_MEMORY_BYTES);
-            return text === null ? [] : parseBranchMemory(text);
+            return await this.load(origin, sourceKey);
         } catch (error) {
-            this.log.warn(`Ignoring the remembered Git branch focuses in ${file.toString()}: ${errorMessage(error, 'unknown filesystem error')}`);
-            return [];
+            this.log.warn(`Ignoring the remembered Git branch focuses of ${origin.uri}: ${errorMessage(error, 'unknown filesystem error')}`);
+            return EMPTY_BRANCH_MEMORY;
         }
     }
 
-    /** Applies change to the current entries; null leaves the file untouched. Changes from this window run one at a time. */
-    public update(origin: WorkspaceOrigin, sourceKey: string, change: (entries: Entries) => Entries | null): Promise<void> {
+    /** Applies change to the current memory and reports whether it was written; null leaves the file untouched. Changes from this window run one at a time. */
+    public update(origin: WorkspaceOrigin, sourceKey: string, change: (memory: BranchMemory | null) => BranchMemory | null): Promise<boolean> {
         const result = this.queue.then(async () => {
-            const next = change(await this.read(origin, sourceKey));
-            if (next !== null) {
-                await this.write(origin, sourceKey, next);
+            const next = change(await this.load(origin, sourceKey));
+            if (next === null) {
+                return false;
             }
+            await this.write(origin, sourceKey, next);
+            return true;
         });
         this.queue = result.catch(() => undefined);
         return result;
     }
 
-    private async write(origin: WorkspaceOrigin, sourceKey: string, entries: Entries): Promise<void> {
+    // Invalid or unsafe content counts as empty, so the next change replaces it. Other read errors, which may be
+    // temporary, are thrown so that a change never overwrites remembered branches it could not read.
+    private async load(origin: WorkspaceOrigin, sourceKey: string): Promise<BranchMemory | null> {
+        const { root, directory, file } = this.location(origin, sourceKey);
+        if (!await isDirectory(root) || !await isDirectory(directory)) {
+            return null;
+        }
+        try {
+            const text = await readOptional(file, MAX_BRANCH_MEMORY_BYTES);
+            return text === null ? null : parseBranchMemory(text);
+        } catch (error) {
+            if (!(error instanceof FocusError)) {
+                throw error;
+            }
+            this.log.warn(`Replacing the remembered Git branch focuses in ${file.toString()} on the next change: ${error.message}`);
+            return EMPTY_BRANCH_MEMORY;
+        }
+    }
+
+    private async write(origin: WorkspaceOrigin, sourceKey: string, memory: BranchMemory): Promise<void> {
         const { root, directory, file } = this.location(origin, sourceKey);
         if (vscode.workspace.textDocuments.some(document => document.isDirty && sameUri(document.uri, file))) {
             throw new FocusError('dirty-cache-file', `Save or close the unsaved edits to ${file.toString()} so remembered branch focuses can be updated.`);
@@ -77,7 +91,7 @@ export class BranchMemoryStore {
         const temporary = vscode.Uri.joinPath(directory, `${randomToken()}.tmp`);
         let moved = false;
         try {
-            await vscode.workspace.fs.writeFile(temporary, new TextEncoder().encode(serializeBranchMemory(entries)));
+            await vscode.workspace.fs.writeFile(temporary, new TextEncoder().encode(serializeBranchMemory(memory)));
             await vscode.workspace.fs.rename(temporary, file, { overwrite: true });
             moved = true;
         } finally {
