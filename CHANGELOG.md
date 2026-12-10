@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Add **Don't Show Again** to the focus warning dialog. It turns off the new `alWorkspaceFocus.showFocusWarnings` setting in your User settings, after which warnings are only written to the log.
 - Show **Focus on Apps...** on Explorer folders that directly contain an `app.json`. Selecting several app folders or `app.json` files focuses on all of them.
