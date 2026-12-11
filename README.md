@@ -2,7 +2,7 @@
 
 Work on the AL apps you need without loading every app in your workspace. AL Workspace Focus opens a smaller workspace containing your selected apps and their local dependencies, while keeping your original workspace and app files unchanged.
 
-![AL Workspace Focus: focusing a multi-root workspace on the Sales app reopens it with Sales, its dependency, its test app and the shared folder; the status bar item unfocuses again](./.github/preview/preview.gif)
+![AL Workspace Focus: right-clicking the Sales app folder and choosing Focus on App reopens the multi-root workspace with Sales, its dependency, its test app and the shared folder; the status bar item unfocuses again](./.github/preview/preview.gif)
 
 ---
 
