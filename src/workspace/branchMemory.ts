@@ -15,6 +15,7 @@ const LEGACY_MEMORY_VERSION = 1;
 export interface RememberedSelection {
     readonly selectedIds: readonly string[];
     readonly includeTests: boolean;
+    readonly exactSelection: boolean;
 }
 
 /** How a branch was last used: with a focus, or without one (null). */
@@ -44,7 +45,8 @@ const BranchNameSchema = boundedText(1024, MEMORY_ERROR);
 const UpdatedSchema = z.number({ error: MEMORY_ERROR }).refine(value => Number.isSafeInteger(value) && value >= 0, { error: MEMORY_ERROR });
 const SelectionShape = {
     selectedIds: z.array(CacheIdSchema, { error: MEMORY_ERROR }).min(1, { error: MEMORY_ERROR }).max(10000, { error: MEMORY_ERROR }).refine(isSortedUnique, { error: MEMORY_ERROR }),
-    includeTests: z.boolean({ error: MEMORY_ERROR })
+    includeTests: z.boolean({ error: MEMORY_ERROR }),
+    exactSelection: z.boolean({ error: MEMORY_ERROR }).default(false)
 };
 
 const RememberedBranchSchema = z.strictObject({
@@ -81,7 +83,7 @@ export function parseBranchMemory(text: string): BranchMemory {
     }
     const legacy = LegacyBranchMemorySchema.safeParse(value);
     if (legacy.success) {
-        return { checkedOut: null, branches: legacy.data.branches.map(({ branch, selectedIds, includeTests, updated }) => ({ branch, focus: { selectedIds, includeTests }, updated })) };
+        return { checkedOut: null, branches: legacy.data.branches.map(({ branch, selectedIds, includeTests, exactSelection, updated }) => ({ branch, focus: { selectedIds, includeTests, exactSelection }, updated })) };
     }
     throw new FocusError('invalid-branch-memory', MEMORY_ERROR);
 }
@@ -95,7 +97,7 @@ export function findRemembered(branches: readonly RememberedBranch[], branch: st
 }
 
 export function sameSelection(left: RememberedSelection, right: RememberedSelection): boolean {
-    return left.includeTests === right.includeTests && left.selectedIds.length === right.selectedIds.length && left.selectedIds.every((id, index) => id === right.selectedIds[index]);
+    return left.includeTests === right.includeTests && left.exactSelection === right.exactSelection && left.selectedIds.length === right.selectedIds.length && left.selectedIds.every((id, index) => id === right.selectedIds[index]);
 }
 
 /** Compares two branch states, where null means used without a focus. */
@@ -103,13 +105,13 @@ export function sameFocus(left: RememberedSelection | null, right: RememberedSel
     return left === null || right === null ? left === right : sameSelection(left, right);
 }
 
-export function rememberedSelection(focus: { readonly selectedIds: readonly string[]; readonly options: { readonly includeTests: boolean } }): RememberedSelection {
-    return { selectedIds: focus.selectedIds, includeTests: focus.options.includeTests };
+export function rememberedSelection(focus: { readonly selectedIds: readonly string[]; readonly options: { readonly includeTests: boolean; readonly exactSelection: boolean } }): RememberedSelection {
+    return { selectedIds: focus.selectedIds, includeTests: focus.options.includeTests, exactSelection: focus.options.exactSelection };
 }
 
 /** Puts how branch is used first, marks it as checked out and forgets the oldest branches beyond the limits. */
 export function rememberBranch(memory: BranchMemory, branch: string, focus: RememberedSelection | null, now: number): BranchMemory {
-    const entry = readSchema(RememberedBranchSchema, { branch, focus: focus === null ? null : { selectedIds: [...focus.selectedIds], includeTests: focus.includeTests }, updated: now }, 'Remembered Git branch focus', 'invalid-branch-memory');
+    const entry = readSchema(RememberedBranchSchema, { branch, focus: focus === null ? null : { selectedIds: [...focus.selectedIds], includeTests: focus.includeTests, exactSelection: focus.exactSelection }, updated: now }, 'Remembered Git branch focus', 'invalid-branch-memory');
     const branches = [entry, ...memory.branches.filter(existing => existing.branch !== branch)].slice(0, MAX_REMEMBERED_BRANCHES);
     const encoder = new TextEncoder();
     // Forgets the least recently used branches until the file fits its size limit.

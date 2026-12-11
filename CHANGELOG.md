@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Rename the context menu item **Focus on Apps...** to **Focus on App**. It still focuses on the app folders or `app.json` files you right-click and their listed dependencies, and no longer appears in the command palette.
+- Add **Focus on Apps...** below it and to the command palette. It lists every app with the apps you right-clicked, their dependencies and, with `alWorkspaceFocus.includeTests`, their matching test apps checked; from the command palette, the apps of the current focus are checked. Checking an app also checks its dependencies. The focus contains exactly the checked apps, also after Refresh and when a Git branch restores it.
+- Warn before opening a focus that leaves out a dependency listed in the original workspace; AL resolves it from a symbol package instead.
+
 ## 1.1.1
 
 - With `alWorkspaceFocus.rememberFocusForGitBranches`, each Git branch also remembers when it was last used without a focus. Checking out a branch now restores how it was last used, from the original workspace too: a branch last used with a focus reopens the window with it, and a branch you unfocused on reopens the original workspace. Branches remembered by 1.1.0 are kept.

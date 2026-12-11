@@ -25,7 +25,12 @@ function commandIds(manifest: unknown): CommandIds {
         }
         return match.command;
     }
-    return { focus: find('focus'), unfocus: find('unfocus'), refresh: find('refresh') };
+    return { focus: find('focus'), focusApps: find('focusApps'), unfocus: find('unfocus'), refresh: find('refresh') };
+}
+
+// Explorer passes the clicked item and the whole selection; other menus pass a non-array second argument.
+function explorerTarget(resource: unknown, selected: unknown): unknown {
+    return Array.isArray(selected) && selected.length > 1 ? selected : resource;
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -44,8 +49,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(controller, branches, appFolders);
     await controller.initialize();
     context.subscriptions.push(
-        // Explorer passes the clicked item and the whole selection; other menus pass a non-array second argument.
-        vscode.commands.registerCommand(ids.focus, (resource: unknown, selected: unknown) => controller.focus(Array.isArray(selected) && selected.length > 1 ? selected : resource)),
+        vscode.commands.registerCommand(ids.focus, (resource: unknown, selected: unknown) => controller.focus(explorerTarget(resource, selected))),
+        vscode.commands.registerCommand(ids.focusApps, (resource: unknown, selected: unknown) => controller.focusApps(explorerTarget(resource, selected))),
         vscode.commands.registerCommand(ids.unfocus, () => controller.unfocus()),
         vscode.commands.registerCommand(ids.refresh, () => controller.refresh()),
         vscode.workspace.onDidGrantWorkspaceTrust(() => controller.updateAvailability()),

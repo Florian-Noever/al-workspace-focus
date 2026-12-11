@@ -43,8 +43,8 @@ export async function checkRepresentative(file: string): Promise<void> {
     const catalog = createCatalog(origin, workspaceText, roots);
     const wms = catalog.apps.find(app => app.root.folderName.toLowerCase() === 'wms');
     assert.ok(wms, 'WMS must be a directly listed original app root.');
-    const focused = resolveFocus(catalog, [wms.manifest.id], { includeTests: false });
-    const tests = resolveFocus(catalog, [wms.manifest.id], { includeTests: true });
+    const focused = resolveFocus(catalog, [wms.manifest.id], { includeTests: false, exactSelection: false });
+    const tests = resolveFocus(catalog, [wms.manifest.id], { includeTests: true, exactSelection: false });
     assert.equal(catalog.apps.length, 283);
     assert.equal(catalog.roots.filter(root => root.manifestText === null).length, 3);
     assert.equal(focused.apps.length, 14);

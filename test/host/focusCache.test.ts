@@ -24,7 +24,7 @@ function fixture() {
     setFile(base, '', FileType.Directory);
     setFile(Uri.parse(catalog.origin.uri), catalog.workspaceText);
     setFile(Uri.joinPath(base, '.gitignore'), '# User-owned rules\nbin/\n');
-    const selection = resolveFocus(catalog, [appId(1)], { includeTests: false });
+    const selection = resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false });
     const generate = (signal = new AbortController().signal) => cache.getOrCreate(catalog, selection, signal);
     return { cache, catalog, uris, base, generate };
 }
@@ -97,9 +97,9 @@ describe('automatic browser filesystem cache', () => {
     it('never writes source resources and separates selections and changed manifests', async () => {
         const { cache, catalog, generate } = fixture();
         const first = await generate();
-        const other = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(2)], { includeTests: false }), new AbortController().signal);
+        const other = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(2)], { includeTests: false, exactSelection: false }), new AbortController().signal);
         const changed = { ...catalog, workspaceText: `${catalog.workspaceText}// changed\n` };
-        const modified = await cache.getOrCreate(changed, resolveFocus(changed, [appId(1)], { includeTests: false }), new AbortController().signal);
+        const modified = await cache.getOrCreate(changed, resolveFocus(changed, [appId(1)], { includeTests: false, exactSelection: false }), new AbortController().signal);
         expect(other.active.workspaceUri).not.toBe(first.active.workspaceUri);
         expect(modified.active.workspaceUri).not.toBe(first.active.workspaceUri);
         expect(text(catalog.origin.uri)).toBe(catalog.workspaceText);
@@ -293,7 +293,7 @@ describe('automatic browser filesystem cache', () => {
         const folder = Uri.parse(root.uri);
         setFile(folder, '', FileType.Directory | FileType.SymbolicLink);
         const folderCatalog = catalogFixture([root], {}, { kind: 'folder', uri: folder.toString(), label: 'WMS' });
-        const result = await cache.getOrCreate(folderCatalog, resolveFocus(folderCatalog, [appId(1)], { includeTests: false }), new AbortController().signal);
+        const result = await cache.getOrCreate(folderCatalog, resolveFocus(folderCatalog, [appId(1)], { includeTests: false, exactSelection: false }), new AbortController().signal);
         expect(result.active.workspaceUri.startsWith(`${folder.toString()}/${BROWSER_CACHE_DIRECTORY}/`)).toBe(true);
         expect(text(`${folder.toString()}/${BROWSER_CACHE_DIRECTORY}/.gitignore`)).toBe('*\n');
         expect(window.showOpenDialog).not.toHaveBeenCalled();
@@ -363,7 +363,7 @@ describe('cache entries bound to the origin beside them', () => {
         const origin = { kind: 'workspace' as const, uri: 'file:///C:/Repo/source.code-workspace', label: 'source.code-workspace' };
         const catalog = catalogFixture([rootFixture(0, 'WMS')], {}, origin);
         setFile(Uri.parse('file:///C:/Repo'), '', FileType.Directory);
-        const created = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }), new AbortController().signal);
+        const created = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false }), new AbortController().signal);
         const reopened = relocate(created.active.workspaceUri, `file:///c:/repo/${BROWSER_CACHE_DIRECTORY}`);
         expect(await cache.recognize(reopened)).toMatchObject({ active: { modified: false, metadata: { origin } } });
     });
@@ -394,7 +394,7 @@ describe('compatibility with entries written by 0.5.x', () => {
             setFile(Uri.joinPath(Uri.parse(entry), ...Array.from({ length: depth }, () => '..')), '', FileType.Directory);
         }
         setFile(Uri.parse(`file:///repo/${BROWSER_CACHE_DIRECTORY}/.gitignore`), '*\n');
-        setFile(Uri.parse(`${entry}/focus.code-workspace`), transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false })).text);
+        setFile(Uri.parse(`${entry}/focus.code-workspace`), transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false })).text);
         setFile(Uri.parse(`${entry}/focus.json`), JSON.stringify(written, null, 4) + '\n');
         const reused = await generate();
         expect(reused).toMatchObject({ hit: true, active: { workspaceUri: `${entry}/focus.code-workspace`, modified: false } });
@@ -411,7 +411,7 @@ describe('compatibility with entries written by 0.5.x', () => {
         const cache = new FocusCache(new WorkspaceUris({ scheme, authority }));
         const catalog = catalogFixture(origin.kind === 'folder' ? [rootFixture(0, 'WMS')] : [rootFixture(0, 'WMS'), rootFixture(1, 'Other'), rootFixture(2, '.resources', { id: null })], {}, origin);
         setFile(Uri.parse(base), '', FileType.Directory);
-        const result = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }), new AbortController().signal);
+        const result = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false }), new AbortController().signal);
         expect(result.active.workspaceUri.split('/').slice(-4, -2).join('/')).toBe(identity);
         expect(await cache.recognize(result.active.workspaceUri)).toMatchObject({ active: { modified: false, metadata: { origin } } });
     });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createCatalog, resolveFocus } from '../../src/al/dependencyGraph';
+import { createCatalog, includedAppIds, resolveFocus } from '../../src/al/dependencyGraph';
 import { matchTestApp } from '../../src/al/testAppMatcher';
 import { appId, catalogFixture, dependency, ORIGIN, rootFixture } from '../support/fixtures';
 
@@ -15,7 +15,7 @@ describe('listed-root dependency closure', () => {
             rootFixture(5, '.alpackages', { id: null }),
             rootFixture(6, 'AI-Tools', { id: null })
         ];
-        const selection = resolveFocus(catalogFixture(roots), [appId(3), appId(2), appId(3)], { includeTests: false });
+        const selection = resolveFocus(catalogFixture(roots), [appId(3), appId(2), appId(3)], { includeTests: false, exactSelection: false });
         expect(selection.apps.map(app => app.root.name)).toEqual(['Base', 'WMS', 'Installer']);
         expect(selection.roots.map(root => root.name)).toEqual(['Base', 'WMS', 'Installer', '.resources', '.alpackages', 'AI-Tools']);
         expect(selection.selectedIds).toEqual([appId(2), appId(3)]);
@@ -29,7 +29,7 @@ describe('listed-root dependency closure', () => {
             rootFixture(2, 'Other Test'),
             rootFixture(3, 'Unrelated')
         ]);
-        expect(resolveFocus(catalog, [appId(1), appId(3)], { includeTests: false }).apps.map(app => app.root.name)).toEqual(['WMS', 'Required Test', 'Other Test']);
+        expect(resolveFocus(catalog, [appId(1), appId(3)], { includeTests: false, exactSelection: false }).apps.map(app => app.root.name)).toEqual(['WMS', 'Required Test', 'Other Test']);
     });
 
     it('adds automatic tests only for explicitly selected production apps, not prerequisites', () => {
@@ -39,18 +39,18 @@ describe('listed-root dependency closure', () => {
             rootFixture(2, 'WMS', { dependencies: [dependency(appId(1), 'Base')] }),
             rootFixture(3, 'WMS Test', { dependencies: [dependency(appId(1), 'Base')] })
         ]);
-        expect(resolveFocus(catalog, [appId(3)], { includeTests: true }).apps.map(app => app.root.name)).toEqual(['Base', 'WMS', 'WMS Test']);
-        expect(resolveFocus(catalog, [appId(3)], { includeTests: false }).apps.map(app => app.root.name)).toEqual(['Base', 'WMS']);
+        expect(resolveFocus(catalog, [appId(3)], { includeTests: true, exactSelection: false }).apps.map(app => app.root.name)).toEqual(['Base', 'WMS', 'WMS Test']);
+        expect(resolveFocus(catalog, [appId(3)], { includeTests: false, exactSelection: false }).apps.map(app => app.root.name)).toEqual(['Base', 'WMS']);
     });
 
     it('does not pair another test with a selected test app', () => {
         const catalog = catalogFixture([rootFixture(0, 'WMS Test')]);
-        expect(resolveFocus(catalog, [appId(1)], { includeTests: true }).diagnostics).toEqual([]);
+        expect(resolveFocus(catalog, [appId(1)], { includeTests: true, exactSelection: false }).diagnostics).toEqual([]);
     });
 
     it('warns about external references with requester, ID and version without fabricating roots', () => {
         const catalog = catalogFixture([rootFixture(0, 'WMS', { dependencies: [dependency(appId(99), 'External', '9.0.0.0')] })]);
-        const focus = resolveFocus(catalog, [appId(1)], { includeTests: false });
+        const focus = resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false });
         expect(focus.apps).toHaveLength(1);
         expect(focus.diagnostics[0]?.message).toContain(`WMS requests External (Publisher), ID ${appId(99)}, version 9.0.0.0`);
     });
@@ -60,7 +60,7 @@ describe('listed-root dependency closure', () => {
             rootFixture(0, 'Base', { version: '1.0.0.0' }),
             rootFixture(1, 'WMS', { dependencies: [dependency(appId(1), 'Different name', '2.0.0.0', 'Different publisher')] })
         ]);
-        const focus = resolveFocus(catalog, [appId(2)], { includeTests: false });
+        const focus = resolveFocus(catalog, [appId(2)], { includeTests: false, exactSelection: false });
         expect(focus.apps).toHaveLength(2);
         expect(focus.diagnostics.map(diagnostic => diagnostic.code)).toEqual(['dependency-identity', 'dependency-version']);
         expect(focus.diagnostics[1]?.message).toContain('below the required minimum');
@@ -82,8 +82,8 @@ describe('listed-root dependency closure', () => {
     it('rejects self cycles, unknown selections and empty selections', () => {
         expect(() => catalogFixture([rootFixture(0, 'Self', { dependencies: [dependency(appId(1), 'Self')] })])).toThrow(/cycle/);
         const catalog = catalogFixture([rootFixture(0, 'WMS')]);
-        expect(() => resolveFocus(catalog, [], { includeTests: false })).toThrow(/at least one/);
-        expect(() => resolveFocus(catalog, [appId(99)], { includeTests: false })).toThrow(/no longer listed/);
+        expect(() => resolveFocus(catalog, [], { includeTests: false, exactSelection: false })).toThrow(/at least one/);
+        expect(() => resolveFocus(catalog, [appId(99)], { includeTests: false, exactSelection: false })).toThrow(/no longer listed/);
     });
 });
 
@@ -94,7 +94,7 @@ describe('test pairing', () => {
             rootFixture(1, 'Installer checks', { folderName: 'INST Test', manifestName: 'Abbreviated Installer Checks' }),
             rootFixture(2, 'Fallback', { folderName: 'Elsewhere', manifestName: 'Long Installer App Test' })
         ]);
-        const focus = resolveFocus(catalog, [appId(1)], { includeTests: true });
+        const focus = resolveFocus(catalog, [appId(1)], { includeTests: true, exactSelection: false });
         expect(focus.apps.map(app => app.root.name)).toEqual(['Installer', 'Installer checks']);
     });
 
@@ -103,12 +103,12 @@ describe('test pairing', () => {
             rootFixture(0, 'WMS', { manifestName: 'Warehouse Management' }),
             rootFixture(1, 'Tests', { folderName: 'Different', manifestName: 'Warehouse Management Test', uri: 'file:///repo/elsewhere/Different' })
         ]);
-        expect(resolveFocus(catalog, [appId(1)], { includeTests: true }).apps).toHaveLength(2);
+        expect(resolveFocus(catalog, [appId(1)], { includeTests: true, exactSelection: false }).apps).toHaveLength(2);
     });
 
     it('warns rather than guessing on absent or ambiguous matches', () => {
         const absent = catalogFixture([rootFixture(0, 'WMS'), rootFixture(1, 'WMS Test', { publisher: 'Other' })]);
-        expect(resolveFocus(absent, [appId(1)], { includeTests: true }).diagnostics[0]?.code).toBe('missing-test');
+        expect(resolveFocus(absent, [appId(1)], { includeTests: true, exactSelection: false }).diagnostics[0]?.code).toBe('missing-test');
         const ambiguous = catalogFixture([
             rootFixture(0, 'WMS'),
             rootFixture(1, 'One Test', { manifestName: 'WMS Test' }),
@@ -120,6 +120,33 @@ describe('test pairing', () => {
             throw new Error('Missing fixture app');
         }
         expect(matchTestApp(production, ambiguous.apps).app).toBeNull();
-        expect(resolveFocus(ambiguous, [appId(1)], { includeTests: true }).diagnostics[0]?.code).toBe('ambiguous-test');
+        expect(resolveFocus(ambiguous, [appId(1)], { includeTests: true, exactSelection: false }).diagnostics[0]?.code).toBe('ambiguous-test');
+    });
+});
+
+describe('exact selections', () => {
+    const catalog = catalogFixture([
+        rootFixture(0, 'Base'),
+        rootFixture(1, 'WMS', { dependencies: [dependency(appId(1), 'Base'), dependency(appId(9), 'External')] }),
+        rootFixture(2, 'WMS Test', { dependencies: [dependency(appId(2), 'WMS', '2.0.0.0')] })
+    ]);
+    const exact = { includeTests: true, exactSelection: true };
+
+    it('contains exactly the selected apps, without listed dependencies or automatic tests', () => {
+        expect(resolveFocus(catalog, [appId(2)], exact).apps.map(app => app.root.name)).toEqual(['WMS']);
+        expect(resolveFocus(catalog, [appId(2)], { ...exact, exactSelection: false }).apps.map(app => app.root.name)).toEqual(['Base', 'WMS', 'WMS Test']);
+    });
+
+    it('warns about listed dependencies left out, along with external, identity and version warnings', () => {
+        const focus = resolveFocus(catalog, [appId(3), appId(2)], exact);
+        expect(focus.apps.map(app => app.root.name)).toEqual(['WMS', 'WMS Test']);
+        expect(focus.diagnostics.map(diagnostic => diagnostic.code)).toEqual(['excluded-dependency', 'external-dependency', 'dependency-version']);
+        expect(focus.diagnostics[0]?.message).toBe(`WMS requests Base (Publisher), ID ${appId(1)}; listed Base is not checked for this focus. AL resolves it from a symbol package; no folder is added.`);
+    });
+
+    it('lists the apps a focus would include', () => {
+        expect(includedAppIds(catalog, [], exact)).toEqual([]);
+        expect(includedAppIds(catalog, [appId(2)], { ...exact, exactSelection: false })).toEqual([appId(1), appId(2), appId(3)]);
+        expect(includedAppIds(catalog, [appId(3), appId(1)], exact)).toEqual([appId(1), appId(3)]);
     });
 });

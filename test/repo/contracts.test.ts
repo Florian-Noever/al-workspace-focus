@@ -232,10 +232,13 @@ describe('repository and shipped-bundle contracts', () => {
             }
             return command.command;
         });
-        expect(ids).toEqual(['alWorkspaceFocus.focus', 'alWorkspaceFocus.unfocus', 'alWorkspaceFocus.refresh']);
-        expect(isRecord(commands[0]) && commands[0].enablement).toBe('alWorkspaceFocus.ready');
-        expect(isRecord(commands[1]) && commands[1].enablement).toBe('alWorkspaceFocus.active');
-        expect(isRecord(commands[2]) && commands[2].enablement).toBe('alWorkspaceFocus.active && alWorkspaceFocus.ready');
+        expect(ids).toEqual(['alWorkspaceFocus.focus', 'alWorkspaceFocus.focusApps', 'alWorkspaceFocus.unfocus', 'alWorkspaceFocus.refresh']);
+        expect(commands.map((command: unknown) => isRecord(command) ? [command.title, command.enablement] : null)).toEqual([
+            ['Focus on App', 'alWorkspaceFocus.ready'],
+            ['Focus on Apps...', 'alWorkspaceFocus.ready'],
+            ['Unfocus', 'alWorkspaceFocus.active'],
+            ['Refresh Focus', 'alWorkspaceFocus.active && alWorkspaceFocus.ready']
+        ]);
         const configuration = contributes.configuration;
         expect(isRecord(configuration)).toBe(true);
         if (!isRecord(configuration) || !isRecord(configuration.properties)) {
@@ -252,11 +255,13 @@ describe('repository and shipped-bundle contracts', () => {
         if (!isRecord(menus)) {
             throw new Error('Missing context menus');
         }
-        const manifestMenu = { command: ids[0], when: 'resourceFilename == app.json && alWorkspaceFocus.ready', group: 'alWorkspaceFocus@1' };
+        const appJson = 'resourceFilename == app.json && alWorkspaceFocus.ready';
         // resourcePath is the platform path for local files and the URI path elsewhere; the extension publishes both.
-        const folderMenu = { command: ids[0], when: 'explorerResourceIsFolder && resourcePath in alWorkspaceFocus.appFolders && alWorkspaceFocus.ready', group: 'alWorkspaceFocus@1' };
-        expect(menus['explorer/context']).toEqual([manifestMenu, folderMenu]);
-        expect(menus['editor/context']).toEqual([manifestMenu]);
+        const appFolder = 'explorerResourceIsFolder && resourcePath in alWorkspaceFocus.appFolders && alWorkspaceFocus.ready';
+        const focusItems = (when: string): unknown[] => [{ command: ids[0], when, group: 'alWorkspaceFocus@1' }, { command: ids[1], when, group: 'alWorkspaceFocus@2' }];
+        expect(menus['explorer/context']).toEqual([...focusItems(appJson), ...focusItems(appFolder)]);
+        expect(menus['editor/context']).toEqual(focusItems(appJson));
+        expect(menus.commandPalette).toEqual([{ command: ids[0], when: 'false' }]);
     });
 
     it('uses verified Node-only reusable workflow inputs and keeps engine/type upgrades coupled', async () => {

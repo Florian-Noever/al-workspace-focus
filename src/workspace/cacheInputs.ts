@@ -19,6 +19,7 @@ export function cacheInputs(catalog: WorkspaceCatalog, selection: FocusSelection
             manifest: root.manifestText === null ? { kind: 'no-manifest' } : { kind: 'manifest', text: root.manifestText }
         })),
         selectedIds: [...selection.selectedIds].sort(),
-        options: { includeTests: selection.options.includeTests }
+        // Only exact focuses add the flag, so focuses created before it keep their cache entries.
+        options: selection.options.exactSelection ? { includeTests: selection.options.includeTests, exactSelection: true } : { includeTests: selection.options.includeTests }
     });
 }
