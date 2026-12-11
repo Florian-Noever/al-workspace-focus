@@ -4,6 +4,7 @@
 
 - Rename the context menu item **Focus on Apps...** to **Focus on App**. It still focuses on the app folders or `app.json` files you right-click and their listed dependencies, and no longer appears in the command palette.
 - Add **Focus on Apps...** below it and to the command palette. It lists every app with the apps you right-clicked, their dependencies and, with `alWorkspaceFocus.includeTests`, their matching test apps checked; from the command palette, the apps of the current focus are checked. Checking an app also checks its dependencies. The focus contains exactly the checked apps, also after Refresh and when a Git branch restores it.
+- Show each app in the app list by its name, with only its publisher and version next to it, instead of its folder name, details and path.
 - Warn before opening a focus that leaves out a dependency listed in the original workspace; AL resolves it from a symbol package instead.
 
 ## 1.1.1

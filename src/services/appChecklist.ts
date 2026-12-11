@@ -10,9 +10,8 @@ export interface AppQuickPickItem extends vscode.QuickPickItem {
 
 export function appItems(catalog: WorkspaceCatalog): AppQuickPickItem[] {
     return catalog.apps.map(app => ({
-        label: app.root.name,
-        description: `${app.manifest.name} | ${app.manifest.publisher} | ${app.manifest.version}${app.isTest ? ' | test' : ''}`,
-        detail: app.root.uri,
+        label: app.manifest.name,
+        description: `${app.manifest.publisher} | ${app.manifest.version}`,
         app
     }));
 }

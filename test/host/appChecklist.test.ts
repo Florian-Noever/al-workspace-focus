@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { checkApps } from '../../src/services/appChecklist';
+import { appItems, checkApps } from '../../src/services/appChecklist';
 import { appId, catalogFixture, dependency, rootFixture } from '../support/fixtures';
 import { cancelProgress, listenerCount, onQuickPick, resetVscode, token, window } from '../support/vscodeMock';
 
@@ -23,6 +23,19 @@ beforeEach(() => {
 });
 
 describe('Focus on Apps checklist', () => {
+    it('shows each app by its name with only its publisher and version', () => {
+        const named = catalogFixture([
+            rootFixture(0, 'wms', { manifestName: 'Contoso WMS', publisher: 'Contoso', version: '2.1.0.0' }),
+            rootFixture(1, 'wms-test', { manifestName: 'Contoso WMS Test', publisher: 'Contoso', version: '2.1.0.0' })
+        ]);
+        const items = appItems(named);
+        expect(items.map(item => ({ label: item.label, description: item.description, detail: item.detail }))).toEqual([
+            { label: 'Contoso WMS', description: 'Contoso | 2.1.0.0', detail: undefined },
+            { label: 'Contoso WMS Test', description: 'Contoso | 2.1.0.0', detail: undefined }
+        ]);
+        expect(items.map(item => item.app.isTest)).toEqual([false, true]);
+    });
+
     it('lists every app with the given apps checked and resolves the checked IDs in workspace order', async () => {
         let shown: string[] = [];
         onQuickPick(picker => {
