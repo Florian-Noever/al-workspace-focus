@@ -2,7 +2,7 @@
     "name": "al-workspace-focus",
     "displayName": "AL Workspace Focus",
     "description": "Focus an AL workspace on selected apps, their local dependencies and optional matching tests without changing the original workspace.",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "publisher": "Florian-Noever",
     "license": "MIT",
     "repository": {
@@ -52,6 +52,12 @@
         "commands": [
             {
                 "command": "alWorkspaceFocus.focus",
+                "title": "Focus on App",
+                "category": "AL Workspace Focus",
+                "enablement": "alWorkspaceFocus.ready"
+            },
+            {
+                "command": "alWorkspaceFocus.focusApps",
                 "title": "Focus on Apps...",
                 "category": "AL Workspace Focus",
                 "enablement": "alWorkspaceFocus.ready"
@@ -70,6 +76,12 @@
             }
         ],
         "menus": {
+            "commandPalette": [
+                {
+                    "command": "alWorkspaceFocus.focus",
+                    "when": "false"
+                }
+            ],
             "explorer/context": [
                 {
                     "command": "alWorkspaceFocus.focus",
@@ -77,9 +89,19 @@
                     "group": "alWorkspaceFocus@1"
                 },
                 {
+                    "command": "alWorkspaceFocus.focusApps",
+                    "when": "resourceFilename == app.json && alWorkspaceFocus.ready",
+                    "group": "alWorkspaceFocus@2"
+                },
+                {
                     "command": "alWorkspaceFocus.focus",
                     "when": "explorerResourceIsFolder && resourcePath in alWorkspaceFocus.appFolders && alWorkspaceFocus.ready",
                     "group": "alWorkspaceFocus@1"
+                },
+                {
+                    "command": "alWorkspaceFocus.focusApps",
+                    "when": "explorerResourceIsFolder && resourcePath in alWorkspaceFocus.appFolders && alWorkspaceFocus.ready",
+                    "group": "alWorkspaceFocus@2"
                 }
             ],
             "editor/context": [
@@ -87,6 +109,11 @@
                     "command": "alWorkspaceFocus.focus",
                     "when": "resourceFilename == app.json && alWorkspaceFocus.ready",
                     "group": "alWorkspaceFocus@1"
+                },
+                {
+                    "command": "alWorkspaceFocus.focusApps",
+                    "when": "resourceFilename == app.json && alWorkspaceFocus.ready",
+                    "group": "alWorkspaceFocus@2"
                 }
             ]
         },
@@ -104,7 +131,7 @@
                     "type": "boolean",
                     "default": false,
                     "scope": "window",
-                    "markdownDescription": "Automatically include a matching test app for each explicitly selected production app. Required and explicitly selected test apps are always included. Only apps listed in the original workspace are considered."
+                    "markdownDescription": "Automatically include a matching test app for each explicitly selected production app. Required and explicitly selected test apps are always included. **Focus on Apps...** checks the matching test apps in its list instead, so you can leave them out. Only apps listed in the original workspace are considered."
                 },
                 "alWorkspaceFocus.showStartupNotification": {
                     "type": "boolean",

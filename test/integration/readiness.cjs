@@ -11,12 +11,14 @@ const { connectTo, evaluate, click, waitFor: until } = require('./browserUi.cjs'
 // VS Code hides a closed context menu but keeps its items until the next one opens, so only rendered items count.
 const VISIBLE_MENU_LABELS = "[...document.querySelectorAll('.monaco-menu .action-label')].filter(item => item.getClientRects().length > 0 && item.textContent.trim().length > 0)";
 
-// A context menu is open once it shows labelled items; Focus is reported with its enabled state.
+const FOCUS_ITEMS = ['Focus on App', 'Focus on Apps...'];
+const ENABLED_FOCUS_ITEMS = FOCUS_ITEMS.map(label => ({ label, disabled: false }));
+
+// A context menu is open once it shows labelled items; its Focus items are reported in menu order with their enabled state.
 const MENU_STATE = `(() => {
     const labels = ${VISIBLE_MENU_LABELS};
     if (labels.length === 0) return null;
-    const focus = labels.find(item => item.textContent.trim() === 'Focus on Apps...');
-    return { focus: !!focus, disabled: focus ? !!focus.closest('.disabled, [aria-disabled="true"]') : null };
+    return labels.filter(item => ${JSON.stringify(FOCUS_ITEMS)}.includes(item.textContent.trim())).map(item => ({ label: item.textContent.trim(), disabled: !!item.closest('.disabled, [aria-disabled="true"]') }));
 })()`;
 
 function explorerRow(name) {
@@ -115,17 +117,13 @@ async function main() {
             return rectangle.width && rectangle.height ? { x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 } : null;
         })()`));
         await click(client, manifest, 'right');
-        const action = await until('the actual enabled Explorer Focus menu item', () => evaluate(client, `(() => {
-            const label = [...document.querySelectorAll('.monaco-menu .action-label')].find(item => item.textContent.trim() === 'Focus on Apps...');
-            if (!label) return null;
-            return { label: label.textContent.trim(), disabled: !!label.closest('.disabled, [aria-disabled="true"]') };
-        })()`));
-        assert.equal(action.disabled, false, 'The actual Explorer menu item must be enabled.');
+        const actions = await until('the actual Explorer Focus menu items', () => evaluate(client, MENU_STATE));
+        assert.deepEqual(actions, ENABLED_FOCUS_ITEMS, 'The actual Explorer menu must offer enabled Focus on App and Focus on Apps... items, in that order.');
         await closeMenu(client);
         // Root rows show the folder name from the workspace file; WMS contains app.json and AI-Tools does not.
-        assert.deepEqual(await openExplorerMenu(client, 'WMS'), { focus: true, disabled: false }, 'An app folder must offer an enabled Focus item.');
+        assert.deepEqual(await openExplorerMenu(client, 'WMS'), ENABLED_FOCUS_ITEMS, 'An app folder must offer enabled Focus on App and Focus on Apps... items, in that order.');
         await closeMenu(client);
-        assert.equal((await openExplorerMenu(client, 'AI-Tools')).focus, false, 'A folder without app.json must not offer Focus.');
+        assert.deepEqual(await openExplorerMenu(client, 'AI-Tools'), [], 'A folder without app.json must not offer Focus.');
         await closeMenu(client);
         const screenshot = process.env.ALWF_READINESS_SCREENSHOT;
         if (screenshot) {

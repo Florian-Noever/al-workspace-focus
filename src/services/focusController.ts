@@ -1,13 +1,14 @@
 import * as vscode from 'vscode';
 
-import { resolveFocus } from '../al/dependencyGraph';
+import { includedAppIds, resolveFocus } from '../al/dependencyGraph';
 import { FocusError } from '../shared/focusTypes';
 import { errorMessage } from '../shared/errors';
 import { CONFIGURATION_SECTION, FOCUS_READY_CONTEXT, INCLUDE_TESTS_SETTING, SHOW_FOCUS_WARNINGS_SETTING, SHOW_STARTUP_NOTIFICATION_SETTING } from '../shared/settings';
 import { rememberedSelection } from '../workspace/branchMemory';
+import { appItems, checkApps } from './appChecklist';
 import { currentOrigin } from './workspaceOrigin';
 
-import type { ActiveFocus, App, CacheRecognition, Diagnostic, FocusSelection, WorkspaceCatalog, WorkspaceOrigin } from '../shared/focusTypes';
+import type { ActiveFocus, CacheRecognition, Diagnostic, FocusSelection, WorkspaceCatalog, WorkspaceOrigin } from '../shared/focusTypes';
 import type { FocusOptions } from '../shared/settings';
 import type { RememberedSelection } from '../workspace/branchMemory';
 import type { FocusCache } from './focusCache';
@@ -16,6 +17,7 @@ import type { WorkspaceUris } from './workspaceOrigin';
 
 export interface CommandIds {
     readonly focus: string;
+    readonly focusApps: string;
     readonly unfocus: string;
     readonly refresh: string;
 }
@@ -35,8 +37,9 @@ const CONTINUE_FOCUS = 'Continue Focus';
 const DONT_SHOW_AGAIN = 'Don\'t Show Again';
 const SHOW_LOG = 'Show Log';
 
-interface AppQuickPickItem extends vscode.QuickPickItem {
-    readonly app: App;
+interface ChosenApps {
+    readonly ids: readonly string[];
+    readonly options: FocusOptions;
 }
 
 type FocusLog = Pick<vscode.LogOutputChannel, 'error' | 'info' | 'warn' | 'debug' | 'show'>;
@@ -196,7 +199,7 @@ export class FocusController implements vscode.Disposable {
                 'Click to Unfocus and reopen the exact original workspace or folder.',
                 `Original: ${metadata.origin.uri}`,
                 `Selected: ${metadata.selectedNames.join(', ')}`,
-                `Automatic tests: ${metadata.options.includeTests ? 'on (selected production apps only)' : 'off'}`,
+                metadata.options.exactSelection ? 'Apps: exactly the checked apps; no dependencies or tests are added.' : `Automatic tests: ${metadata.options.includeTests ? 'on (selected production apps only)' : 'off'}`,
                 ...(active.modified ? ['The cached workspace was modified or removed. It will be preserved.'] : []),
                 'Retained roots:',
                 ...metadata.roots.map(root => `  ${root}`)
@@ -223,7 +226,7 @@ export class FocusController implements vscode.Disposable {
     }
 
     private effectiveOptions(): FocusOptions {
-        return { includeTests: this.booleanSetting(INCLUDE_TESTS_SETTING, false) };
+        return { includeTests: this.booleanSetting(INCLUDE_TESTS_SETTING, false), exactSelection: false };
     }
 
     private requireTrust(): void {
@@ -291,13 +294,7 @@ export class FocusController implements vscode.Disposable {
             return this.resourceApps(catalog, resource);
         }
         const selectedIds = new Set(this.recognition.active?.metadata.selectedIds ?? []);
-        const items: AppQuickPickItem[] = catalog.apps.map(app => ({
-            label: app.root.name,
-            description: `${app.manifest.name} | ${app.manifest.publisher} | ${app.manifest.version}${app.isTest ? ' | test' : ''}`,
-            detail: app.root.uri,
-            picked: selectedIds.has(app.manifest.id),
-            app
-        }));
+        const items = appItems(catalog).map(item => ({ ...item, picked: selectedIds.has(item.app.manifest.id) }));
         const picked = await vscode.window.showQuickPick(items, {
             canPickMany: true,
             ignoreFocusOut: true,
@@ -399,17 +396,43 @@ export class FocusController implements vscode.Disposable {
     }
 
     public async focus(resource?: unknown): Promise<void> {
+        await this.focusWith(async (catalog, settings, signal, token) => {
+            const ids = await this.pickApps(catalog, resource, settings, signal, token);
+            return ids === null ? null : { ids, options: settings };
+        });
+    }
+
+    public async focusApps(resource?: unknown): Promise<void> {
+        await this.focusWith(async (catalog, settings, signal, token) => {
+            const ids = await checkApps(catalog, this.startingApps(catalog, resource, settings), settings.includeTests, token);
+            this.checkCurrent(signal);
+            if (ids === undefined || ids.length === 0) {
+                this.log.debug('Focus cancelled: no apps checked.');
+                return null;
+            }
+            return { ids, options: { includeTests: settings.includeTests, exactSelection: true } };
+        });
+    }
+
+    private async focusWith(choose: (catalog: WorkspaceCatalog, settings: FocusOptions, signal: AbortSignal, token: vscode.CancellationToken) => Promise<ChosenApps | null>): Promise<void> {
         await this.run('Focus', async (signal, token) => {
             this.requireTrust();
             const origin = currentOrigin(this.recognition, this.uris);
             const catalog = await this.files.load(origin, signal);
             this.checkCurrent(signal);
-            const options = this.effectiveOptions();
-            const selected = await this.pickApps(catalog, resource, options, signal, token);
-            if (selected !== null) {
-                await this.generateAndOpen(catalog, selected, options, signal);
+            const chosen = await choose(catalog, this.effectiveOptions(), signal, token);
+            if (chosen !== null) {
+                await this.generateAndOpen(catalog, chosen.ids, chosen.options, signal);
             }
         });
+    }
+
+    private startingApps(catalog: WorkspaceCatalog, resource: unknown, settings: FocusOptions): readonly string[] {
+        if (resource !== undefined) {
+            return includedAppIds(catalog, this.resourceApps(catalog, resource), settings);
+        }
+        const active = this.recognition.active?.metadata;
+        return active === undefined ? [] : includedAppIds(catalog, active.selectedIds.filter(id => catalog.byId.has(id)), active.options);
     }
 
     public async refresh(): Promise<void> {
@@ -443,7 +466,7 @@ export class FocusController implements vscode.Disposable {
                 this.log.info(`Not opening the focus remembered for Git branch ${branch} because none of its apps are listed in the original workspace.`);
                 return;
             }
-            await this.generateAndOpen(catalog, listed, { includeTests: remembered.includeTests }, signal);
+            await this.generateAndOpen(catalog, listed, { includeTests: remembered.includeTests, exactSelection: remembered.exactSelection }, signal);
         });
     }
 

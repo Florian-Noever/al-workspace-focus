@@ -9,7 +9,7 @@ import { appId, catalogFixture, rootFixture } from '../support/fixtures';
 import type { FocusMetadata, WorkspaceCatalog } from '../../src/shared/focusTypes';
 
 function key(catalog: WorkspaceCatalog, ids = [appId(1)], includeTests = false, host = 'host'): string {
-    return cacheInputs(catalog, resolveFocus(catalog, ids, { includeTests }), host);
+    return cacheInputs(catalog, resolveFocus(catalog, ids, { includeTests, exactSelection: false }), host);
 }
 
 describe('deterministic cache inputs', () => {
@@ -57,7 +57,7 @@ describe('untrusted cache metadata guards', () => {
         origin: { kind: 'workspace', uri: 'file:///repo/source.code-workspace', label: 'Source' },
         selectedIds: [appId(1)],
         selectedNames: ['WMS'],
-        options: { includeTests: false },
+        options: { includeTests: false, exactSelection: false },
         roots: ['WMS', '.resources'],
         appCount: 1
     };
@@ -110,5 +110,21 @@ describe('untrusted cache metadata guards', () => {
         expect(() => parseMetadata('{')).toThrow();
         expect(() => parseMetadata('null')).toThrow();
         expect(() => parseMetadata('{}')).toThrow();
+    });
+});
+
+describe('exact selections in cache inputs and metadata', () => {
+    const catalog = catalogFixture([rootFixture(0, 'WMS'), rootFixture(1, 'Other')]);
+    const options = (exactSelection: boolean): unknown => (JSON.parse(cacheInputs(catalog, resolveFocus(catalog, [appId(1)], { includeTests: true, exactSelection }), 'host')) as { readonly options: unknown }).options;
+
+    it('keeps the inputs of focuses that include dependencies and separates exact focuses', () => {
+        expect(options(false)).toEqual({ includeTests: true });
+        expect(options(true)).toEqual({ includeTests: true, exactSelection: true });
+    });
+
+    it('reads metadata written before exact selections as including dependencies', () => {
+        const written = { owner: EXTENSION_NAME, formatVersion: CACHE_FORMAT_VERSION, transformVersion: TRANSFORM_VERSION, pathPolicy: PATH_POLICY, hostFingerprint: 'a'.repeat(64), sourceKey: 'b'.repeat(64), inputHash: 'c'.repeat(64), workspaceDigest: 'd'.repeat(64), origin: { kind: 'workspace', uri: 'file:///repo/source.code-workspace', label: 'Source' }, selectedIds: [appId(1)], selectedNames: ['WMS'], options: { includeTests: true }, roots: ['WMS'], appCount: 1 };
+        expect(parseMetadata(JSON.stringify(written)).options).toEqual({ includeTests: true, exactSelection: false });
+        expect(() => parseMetadata(JSON.stringify({ ...written, options: { includeTests: true, exactSelection: 'true' } }))).toThrow(/invalid selections/);
     });
 });

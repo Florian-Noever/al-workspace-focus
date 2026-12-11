@@ -62,7 +62,7 @@ async function focusedMcpFixture(base = Uri.parse('file:///repo%20%26%20tools'))
     setFile(vscodeDirectory, '', FileType.Directory);
     setFile(config, '{"servers":{"al-symbols-mcp":{"type":"stdio","command":"npx","args":["al-mcp-server"]}}}');
     const cache = new FocusCache(uris);
-    const { active } = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }), new AbortController().signal);
+    const { active } = await cache.getOrCreate(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false }), new AbortController().signal);
     workspace.workspaceFile = Uri.parse(active.workspaceUri);
     workspace.workspaceFolders = [{ name: 'App', uri: app, index: 0 }];
     return { base, config, vscodeDirectory, focus: workspace.workspaceFile };
@@ -81,7 +81,7 @@ describe('activation readiness', () => {
         expect(window.showInformationMessage).not.toHaveBeenCalled();
         complete();
         await activation;
-        expect(commands.registerCommand.mock.calls.map(([id]) => id)).toEqual(['alWorkspaceFocus.focus', 'alWorkspaceFocus.unfocus', 'alWorkspaceFocus.refresh']);
+        expect(commands.registerCommand.mock.calls.map(([id]) => id)).toEqual(['alWorkspaceFocus.focus', 'alWorkspaceFocus.focusApps', 'alWorkspaceFocus.unfocus', 'alWorkspaceFocus.refresh']);
         expect(window.showInformationMessage).toHaveBeenCalledOnce();
         expect(contextKeys.get(FOCUS_READY_CONTEXT)).toBe(true);
         expect(window.showInformationMessage.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...commands.registerCommand.mock.invocationCallOrder));
@@ -210,12 +210,12 @@ describe('activation readiness', () => {
         expect(Math.max(...order(FOCUS_APP_FOLDERS_CONTEXT))).toBeLessThan(Math.max(...order(FOCUS_READY_CONTEXT)));
     });
 
-    it('passes an Explorer multi-selection to Focus and a single resource otherwise', async () => {
-        const focus = vi.spyOn(FocusController.prototype, 'focus').mockResolvedValue();
+    it.each(['focus', 'focusApps'] as const)('passes an Explorer multi-selection to %s and a single resource otherwise', async method => {
+        const focus = vi.spyOn(FocusController.prototype, method).mockResolvedValue();
         await activate(contextFixture());
-        const command = commands.registerCommand.mock.calls.find(([id]) => id === 'alWorkspaceFocus.focus')?.[1];
+        const command = commands.registerCommand.mock.calls.find(([id]) => id === `alWorkspaceFocus.${method}`)?.[1];
         if (command === undefined) {
-            throw new Error('Focus command was not registered');
+            throw new Error(`The ${method} command was not registered`);
         }
         const first = Uri.file(path.join(process.cwd(), 'First'));
         const second = Uri.file(path.join(process.cwd(), 'Second'));
@@ -234,7 +234,7 @@ describe('activation readiness', () => {
         await activate(contextFixture());
         const memory = (): Uint8Array | undefined => [...memoryFiles()].find(([key]) => key.endsWith('/branches.json'))?.[1].bytes;
         await vi.waitFor(() => { expect(memory()).toBeDefined(); });
-        expect(JSON.parse(new TextDecoder().decode(memory()))).toMatchObject({ checkedOut: 'main', branches: [{ branch: 'main', focus: { selectedIds: [appId(1)], includeTests: false } }] });
+        expect(JSON.parse(new TextDecoder().decode(memory()))).toMatchObject({ checkedOut: 'main', branches: [{ branch: 'main', focus: { selectedIds: [appId(1)], includeTests: false, exactSelection: false } }] });
         expect(commands.executeCommand.mock.calls.some(([id]) => id === 'vscode.openFolder')).toBe(false);
     });
 
@@ -247,7 +247,7 @@ describe('activation readiness', () => {
         const sourceKey = await originSourceKey({ kind: 'workspace', uri: original.toString(), label: 'original.code-workspace' });
         const memory = Uri.joinPath(base, '.focussed', sourceKey, 'branches.json');
         expect(memoryFiles().has(Uri.joinPath(memory, '..').toString())).toBe(true);
-        setFile(memory, serializeBranchMemory({ checkedOut: 'feature', branches: [{ branch: 'main', focus: { selectedIds: [appId(1)], includeTests: false }, updated: 1 }] }));
+        setFile(memory, serializeBranchMemory({ checkedOut: 'feature', branches: [{ branch: 'main', focus: { selectedIds: [appId(1)], includeTests: false, exactSelection: false }, updated: 1 }] }));
         setSetting('alWorkspaceFocus.rememberFocusForGitBranches', true);
         await activate(contextFixture());
         await vi.waitFor(() => { expect(commands.executeCommand.mock.calls.some(([id]) => id === 'vscode.openFolder')).toBe(true); });
@@ -259,7 +259,7 @@ describe('activation readiness', () => {
     it('still registers commands when the notification is disabled', async () => {
         setSetting('alWorkspaceFocus.showStartupNotification', false);
         await activate(contextFixture());
-        expect(commands.registerCommand).toHaveBeenCalledTimes(3);
+        expect(commands.registerCommand).toHaveBeenCalledTimes(4);
         expect(contextKeys.get(FOCUS_READY_CONTEXT)).toBe(true);
         expect(window.showInformationMessage).not.toHaveBeenCalled();
     });

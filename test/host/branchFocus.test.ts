@@ -19,8 +19,8 @@ const REPO = Uri.parse('file:///repo');
 const GIT = Uri.joinPath(REPO, '.git');
 const HEAD = Uri.joinPath(GIT, 'HEAD');
 const DETACHED = '0123456789abcdef0123456789abcdef01234567\n';
-const FOCUS_2: RememberedSelection = { selectedIds: [appId(2)], includeTests: false };
-const FOCUS_3: RememberedSelection = { selectedIds: [appId(3)], includeTests: true };
+const FOCUS_2: RememberedSelection = { selectedIds: [appId(2)], includeTests: false, exactSelection: false };
+const FOCUS_3: RememberedSelection = { selectedIds: [appId(3)], includeTests: true, exactSelection: false };
 const instances: BranchFocus[] = [];
 // The memory of the original workspace, where its focused and original windows both find it.
 let sourceKey = '';
@@ -61,7 +61,7 @@ function activeFocus(selectedIds: readonly string[], origin: WorkspaceOrigin): A
             origin,
             selectedIds,
             selectedNames: selectedIds,
-            options: { includeTests: false },
+            options: { includeTests: false, exactSelection: false },
             roots: selectedIds,
             appCount: selectedIds.length
         }
@@ -454,7 +454,7 @@ describe('recording how a branch is used', () => {
         await branches.record(ORIGIN, sourceKey, FOCUS_2);
         expect(remembered()).toBeUndefined();
         setFile(HEAD, 'ref: refs/heads/main\n');
-        await expect(branches.record(ORIGIN, sourceKey, { selectedIds: ['not-a-guid'], includeTests: false })).resolves.toBeUndefined();
+        await expect(branches.record(ORIGIN, sourceKey, { selectedIds: ['not-a-guid'], includeTests: false, exactSelection: false })).resolves.toBeUndefined();
         expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('Could not remember how the current Git branch is used'));
         expect(remembered()).toBeUndefined();
     });

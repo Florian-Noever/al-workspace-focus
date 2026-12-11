@@ -2,14 +2,14 @@
 
 Work on the AL apps you need without loading every app in your workspace. AL Workspace Focus opens a smaller workspace containing your selected apps and their local dependencies, while keeping your original workspace and app files unchanged.
 
-![AL Workspace Focus: focusing a multi-root workspace on the Sales app reopens it with Sales, its dependency, its test app and the shared folder; the status bar item unfocuses again](./.github/preview/preview.gif)
+![AL Workspace Focus: right-clicking the Sales app folder and choosing Focus on App reopens the multi-root workspace with Sales, its dependency, its test app and the shared folder; the status bar item unfocuses again](./.github/preview/preview.gif)
 
 ---
 
 ## Features
 
-- **Focus on one or several apps** from the context menu of an app folder or its `app.json`, or from the command palette.
-- **Include dependencies automatically** when their app folders are listed in your original workspace.
+- **Focus on one or several apps** from the context menu of an app folder or its `app.json`, with the dependencies listed in your original workspace included automatically.
+- **Choose exactly which apps to focus on** from a list that starts with the dependency tree checked: add other apps or leave dependencies out.
 - **Keep shared folders and settings** available in the focused workspace.
 - **Include matching test apps** with an optional setting.
 - **Return to your full workspace** with Unfocus.
@@ -21,12 +21,14 @@ Work on the AL apps you need without loading every app in your workspace. AL Wor
 ## Usage
 
 1. Open a saved workspace that lists your AL app folders, or open an individual app folder.
-2. Right-click an app folder or its `app.json` in Explorer, or an `app.json` in the editor, and choose **AL Workspace Focus: Focus on Apps...**. Select several app folders in Explorer to focus on all of them.
-3. To pick apps from a list instead, run the same command from the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
+2. Right-click an app folder or its `app.json` in Explorer, or an `app.json` in the editor, and choose **AL Workspace Focus: Focus on App**. The focus opens with the app and its dependencies listed in your original workspace. Select several app folders in Explorer to focus on all of them.
+3. To choose the apps yourself, choose **AL Workspace Focus: Focus on Apps...** below it, or run it from the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`). It lists every app, with the apps you right-clicked and their dependencies already checked; from the command palette, the apps of the current focus are checked. Checking an app also checks its dependencies, and its matching test app when `alWorkspaceFocus.includeTests` is on. The focus contains exactly the checked apps.
+
+A dependency you leave unchecked is not added to the focus, so AL resolves it from a symbol package instead, for example in `.alpackages`. The warning dialog lists such dependencies before the focus opens.
 
 The folder menu appears on workspace folders that contain an `app.json` directly.
 
-Click the **Focus** status bar item, or run **AL Workspace Focus: Unfocus**, to return to the original workspace. **AL Workspace Focus: Refresh Focus** updates the current selection after app dependencies change.
+Click the **Focus** status bar item, or run **AL Workspace Focus: Unfocus**, to return to the original workspace. **AL Workspace Focus: Refresh Focus** updates the current selection after app dependencies change; a focus chosen with **Focus on Apps...** keeps exactly its apps.
 
 Focus remains active until you explicitly Unfocus, even after reloading or restarting VS Code.
 
@@ -60,7 +62,7 @@ Find these under **AL Workspace Focus** in VS Code Settings.
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `alWorkspaceFocus.includeTests` | `false` | Include matching test apps for the production apps you select. |
+| `alWorkspaceFocus.includeTests` | `false` | Include matching test apps for the production apps you select, or check them in **Focus on Apps...**. |
 | `alWorkspaceFocus.showStartupNotification` | `true` | Show a message when Focus becomes available. |
 | `alWorkspaceFocus.showFocusWarnings` | `true` | Ask before opening a focus that has warnings. **Don't Show Again** in that dialog turns this off. |
 | `alWorkspaceFocus.rememberFocusForGitBranches` | `false` | Remember for each Git branch whether it was last used with a focus, and restore that when the branch is checked out. |

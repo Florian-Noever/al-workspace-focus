@@ -1,6 +1,7 @@
 /**
- * README preview: focusing a multi-root AL workspace on one app reopens it with just that app, its
- * local dependency, its test app and the shared folders; the status bar item unfocuses again.
+ * README preview: right-clicking an app folder and choosing Focus on App reopens a multi-root AL
+ * workspace with just that app, its local dependency, its test app and the shared folders; the
+ * status bar item unfocuses again.
  * Recorded with vscode-readme-preview by `npm run preview`.
  */
 
@@ -93,14 +94,14 @@ export default defineScenario({
 
         await vs.startRecording();
         await vs.wait(1200);
-        await vs.runCommand('focus on apps', 'Focus on Apps');
-        const sales = vs.quickPickItem('Contoso Sales |');
-        await sales.waitFor();
-        await vs.wait(1300);
-        await vs.click(sales, { anchor: 'left', offsetX: 60 });
+        await vs.click(vs.explorerItem('Sales'), { button: 'right' });
+        const focusOnApp = vs.page.locator('.monaco-menu .action-label').filter({ visible: true, hasText: /^Focus on App$/ });
+        await focusOnApp.waitFor();
+        await vs.wait(900);
+        await vs.hover(focusOnApp);
         await vs.wait(800);
         await vs.markDocument();
-        await vs.press('Enter');
+        await vs.click(focusOnApp);
         await vs.waitForReload();
         await vs.cut(async () => {
             await vs.resumeAfterReload();

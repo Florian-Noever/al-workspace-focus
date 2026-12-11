@@ -160,7 +160,7 @@ describe('source origins and direct-root catalogue I/O', () => {
         const catalog = await files.load(origin, new AbortController().signal);
         expect(catalog.roots.map(root => [root.index, root.name])).toEqual([[0, 'Bridge: EFM-CTS'], [1, 'Other'], [2, '.scratch']]);
         expect(workspace.fs.readFile.mock.calls.filter(([uri]) => uri.path.endsWith('/app.json'))).toHaveLength(3);
-        const focused = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }));
+        const focused = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false }));
         expect(readJsoncObject(focused.text, 'Focus').value.folders).toEqual([
             { name: 'Bridge: EFM-CTS', path: path.join(base, 'WMS') },
             { path: path.join(base, '.scratch'), name: '.scratch' }

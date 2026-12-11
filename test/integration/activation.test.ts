@@ -18,7 +18,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         equal(manifest.main, undefined, 'A Node main entry must not be shipped');
         equal(manifest.browser, './out/extension.js', 'The browser entry must be installed');
         const commands = await vscode.commands.getCommands(true);
-        for (const command of ['alWorkspaceFocus.focus', 'alWorkspaceFocus.unfocus', 'alWorkspaceFocus.refresh']) {
+        for (const command of ['alWorkspaceFocus.focus', 'alWorkspaceFocus.focusApps', 'alWorkspaceFocus.unfocus', 'alWorkspaceFocus.refresh']) {
             assert(commands.includes(command), `Missing command ${command}`);
         }
         assert(typeof control.originUri === 'string' && Array.isArray(control.sourceDigests), 'Missing fixture inputs');

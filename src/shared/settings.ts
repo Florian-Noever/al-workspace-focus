@@ -19,4 +19,5 @@ export const PATH_POLICY = 'context-aware-v1';
 
 export interface FocusOptions {
     readonly includeTests: boolean;
+    readonly exactSelection: boolean;
 }

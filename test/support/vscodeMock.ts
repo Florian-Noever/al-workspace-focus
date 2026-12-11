@@ -404,6 +404,71 @@ export const statusBar = {
     dispose: vi.fn<() => void>()
 };
 
+export interface QuickPickItemLike {
+    readonly label: string;
+}
+
+let quickPickHandler: (picker: QuickPick) => void = picker => { picker.hide(); };
+
+export function onQuickPick(handler: (picker: QuickPick) => void): void {
+    quickPickHandler = handler;
+}
+
+export class QuickPick {
+    public title: string | undefined = undefined;
+    public placeholder: string | undefined = undefined;
+    public canSelectMany = false;
+    public ignoreFocusOut = false;
+    public items: readonly QuickPickItemLike[] = [];
+    /** Fires a selection change for programmatic selections too, as the workbench may echo them. */
+    public echo = false;
+    private selected: readonly QuickPickItemLike[] = [];
+    private readonly changes = new EventEmitter<readonly QuickPickItemLike[]>();
+    private readonly accepts = new EventEmitter<undefined>();
+    private readonly hides = new EventEmitter<undefined>();
+    public readonly onDidChangeSelection = this.changes.event;
+    public readonly onDidAccept = this.accepts.event;
+    public readonly onDidHide = this.hides.event;
+    public readonly show = vi.fn<() => void>(() => { quickPickHandler(this); });
+    public readonly dispose = vi.fn<() => void>(() => {
+        this.changes.dispose();
+        this.accepts.dispose();
+        this.hides.dispose();
+    });
+
+    public get selectedItems(): readonly QuickPickItemLike[] {
+        return this.selected;
+    }
+
+    public set selectedItems(items: readonly QuickPickItemLike[]) {
+        this.selected = items;
+        if (this.echo) {
+            this.changes.fire(items);
+        }
+    }
+
+    public checkedLabels(): string[] {
+        return this.selected.map(item => item.label);
+    }
+
+    public toggle(label: string): void {
+        const item = this.items.find(candidate => candidate.label === label);
+        if (item === undefined) {
+            throw new Error(`No checklist item ${label}`);
+        }
+        this.selected = this.selected.includes(item) ? this.selected.filter(candidate => candidate !== item) : [...this.selected, item];
+        this.changes.fire(this.selected);
+    }
+
+    public accept(): void {
+        this.accepts.fire(undefined);
+    }
+
+    public hide(): void {
+        this.hides.fire(undefined);
+    }
+}
+
 export const window = {
     createOutputChannel: vi.fn(() => outputChannel),
     createStatusBarItem: vi.fn(() => statusBar),
@@ -412,6 +477,7 @@ export const window = {
     showWarningMessage: vi.fn((_message: string, ..._items: unknown[]): Promise<string | undefined> => Promise.resolve('Continue Focus')),
     showOpenDialog: vi.fn((_options: unknown): Promise<readonly Uri[] | undefined> => Promise.resolve(undefined)),
     showQuickPick: vi.fn((_items: readonly unknown[]): Promise<readonly unknown[] | undefined> => Promise.resolve(undefined)),
+    createQuickPick: vi.fn(() => new QuickPick()),
     onDidChangeWindowState: (listener: (state: { readonly focused: boolean }) => void) => subscribe(windowStateListeners, listener),
     withProgress: vi.fn(async (_options: unknown, work: (progress: { report(value: unknown): void }, cancellation: typeof token) => Promise<unknown>): Promise<unknown> => work({ report: vi.fn<(value: unknown) => void>() }, token))
 };
@@ -474,6 +540,8 @@ export function resetVscode(): void {
     window.showWarningMessage.mockReset().mockResolvedValue('Continue Focus');
     window.showOpenDialog.mockReset().mockResolvedValue(undefined);
     window.showQuickPick.mockReset().mockResolvedValue(undefined);
+    window.createQuickPick.mockClear();
+    quickPickHandler = picker => { picker.hide(); };
     commands.registerCommand.mockClear();
     commands.executeCommand.mockReset().mockImplementation(executeCommand);
 }

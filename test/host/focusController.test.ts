@@ -7,12 +7,13 @@ import { FocusError } from '../../src/shared/focusTypes';
 import { CACHE_FORMAT_VERSION, EXTENSION_NAME, FOCUS_READY_CONTEXT, PATH_POLICY, TRANSFORM_VERSION } from '../../src/shared/settings';
 import { cacheInputs, sourceIdentity } from '../../src/workspace/cacheInputs';
 import { appId, catalogFixture, dependency, rootFixture } from '../support/fixtures';
-import { cancelProgress, commands, ConfigurationTarget, configurationUpdate, contextKeys, FileType, listenerCount, resetVscode, setFile, setSetting, Uri, window, workspace } from '../support/vscodeMock';
+import { cancelProgress, commands, ConfigurationTarget, configurationUpdate, contextKeys, FileType, listenerCount, onQuickPick, resetVscode, setFile, setSetting, Uri, window, workspace } from '../support/vscodeMock';
 
 import type { FocusCache } from '../../src/services/focusCache';
 import type { BranchRecorder } from '../../src/services/focusController';
 import type { WorkspaceFiles } from '../../src/services/workspaceFiles';
 import type { ActiveFocus, CacheRecognition, FocusSelection, WorkspaceCatalog } from '../../src/shared/focusTypes';
+import type { QuickPick } from '../support/vscodeMock';
 
 const HOST = 'f'.repeat(64);
 const controllers: FocusController[] = [];
@@ -60,7 +61,7 @@ function controllerFixture(active = false, recorder?: BranchRecorder) {
         rootFixture(3, 'WMS Test', { dependencies: [dependency(appId(1), 'Base')] }),
         rootFixture(4, '.resources', { id: null })
     ]);
-    const selected = resolveFocus(catalog, [appId(2)], { includeTests: false });
+    const selected = resolveFocus(catalog, [appId(2)], { includeTests: false, exactSelection: false });
     const focus = focusFor(catalog, selected);
     const recognition: CacheRecognition = active ? { candidate: true, active: focus, diagnostic: null } : { candidate: false, active: null, diagnostic: null };
     const cache = {
@@ -87,7 +88,7 @@ function controllerFixture(active = false, recorder?: BranchRecorder) {
     };
     const log = { error: vi.fn<() => void>(), warn: vi.fn<() => void>(), info: vi.fn<() => void>(), debug: vi.fn<() => void>(), show: vi.fn<() => void>() };
     const status: ConstructorParameters<typeof FocusController>[4] = { name: undefined, command: undefined, text: '', tooltip: undefined, backgroundColor: undefined, show: vi.fn<() => void>(), hide: vi.fn<() => void>() };
-    const controller = new FocusController(cache, files, uris, log, status, { focus: 'alWorkspaceFocus.focus', unfocus: 'alWorkspaceFocus.unfocus', refresh: 'alWorkspaceFocus.refresh' }, recorder);
+    const controller = new FocusController(cache, files, uris, log, status, { focus: 'alWorkspaceFocus.focus', focusApps: 'alWorkspaceFocus.focusApps', unfocus: 'alWorkspaceFocus.unfocus', refresh: 'alWorkspaceFocus.refresh' }, recorder);
     controllers.push(controller);
     workspace.workspaceFile = Uri.parse(active ? focus.workspaceUri : catalog.origin.uri);
     workspace.workspaceFolders = catalog.roots.map(root => ({ name: root.name, uri: Uri.parse(root.uri), index: root.index }));
@@ -561,7 +562,7 @@ describe('Git branch recording', () => {
         const { controller, catalog, focus } = controllerFixture(false, recorder);
         await controller.initialize();
         await controller.focus(Uri.parse(catalog.roots[1]?.uri ?? ''));
-        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(catalog.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false });
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(catalog.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false, exactSelection: false });
         expect(recorder.record.mock.invocationCallOrder[0]).toBeLessThan(openCallOrder() ?? 0);
     });
 
@@ -571,7 +572,7 @@ describe('Git branch recording', () => {
         await controller.initialize();
         await controller.focus(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
         expect(openCalls()).toHaveLength(0);
-        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(focus.metadata.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false });
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(focus.metadata.origin, focus.metadata.sourceKey, { selectedIds: [appId(2)], includeTests: false, exactSelection: false });
     });
 
     it('records leaving the focus before reopening the original workspace', async () => {
@@ -610,12 +611,12 @@ describe('opening a remembered Git branch focus', () => {
         const recorder = recorderFixture();
         const { controller, cache, log } = controllerFixture(true, recorder);
         await controller.initialize();
-        await controller.openRememberedFocus('feature/x', { selectedIds: [appId(3), appId(99)], includeTests: true });
+        await controller.openRememberedFocus('feature/x', { selectedIds: [appId(3), appId(99)], includeTests: true, exactSelection: false });
         expect(window.withProgress.mock.calls[0]?.[0]).toMatchObject({ title: 'AL Workspace Focus: Focus for branch feature/x' });
         expect(cache.getOrCreate.mock.calls[0]?.[1].selectedIds).toEqual([appId(3)]);
-        expect(cache.getOrCreate.mock.calls[0]?.[1].options).toEqual({ includeTests: true });
+        expect(cache.getOrCreate.mock.calls[0]?.[1].options).toEqual({ includeTests: true, exactSelection: false });
         expect(log.warn).toHaveBeenCalledWith('1 app(s) remembered for Git branch feature/x are not listed in the original workspace on this branch and were left out.');
-        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String), { selectedIds: [appId(3)], includeTests: true });
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String), { selectedIds: [appId(3)], includeTests: true, exactSelection: false });
         expect(openCalls()).toHaveLength(1);
     });
 
@@ -623,10 +624,10 @@ describe('opening a remembered Git branch focus', () => {
         const recorder = recorderFixture();
         const { controller, cache, catalog, files } = controllerFixture(false, recorder);
         await controller.initialize();
-        await controller.openRememberedFocus('feature/x', { selectedIds: [appId(3)], includeTests: false });
+        await controller.openRememberedFocus('feature/x', { selectedIds: [appId(3)], includeTests: false, exactSelection: false });
         expect(files.load.mock.calls[0]?.[0]).toEqual(catalog.origin);
         expect(cache.getOrCreate.mock.calls[0]?.[1].selectedIds).toEqual([appId(3)]);
-        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(catalog.origin, expect.any(String), { selectedIds: [appId(3)], includeTests: false });
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(catalog.origin, expect.any(String), { selectedIds: [appId(3)], includeTests: false, exactSelection: false });
         expect(openCalls()).toHaveLength(1);
     });
 
@@ -634,7 +635,7 @@ describe('opening a remembered Git branch focus', () => {
         const recorder = recorderFixture();
         const { controller, cache, log } = controllerFixture(true, recorder);
         await controller.initialize();
-        await controller.openRememberedFocus('main', { selectedIds: [appId(99)], includeTests: false });
+        await controller.openRememberedFocus('main', { selectedIds: [appId(99)], includeTests: false, exactSelection: false });
         expect(cache.getOrCreate).not.toHaveBeenCalled();
         expect(openCalls()).toHaveLength(0);
         expect(recorder.record).not.toHaveBeenCalled();
@@ -647,7 +648,7 @@ describe('opening a remembered Git branch focus', () => {
         const pending = deferred<WorkspaceCatalog>();
         files.load.mockReturnValueOnce(pending.promise);
         const running = controller.focus(Uri.parse(catalog.roots[2]?.manifestUri ?? ''));
-        await controller.openRememberedFocus('main', { selectedIds: [appId(1)], includeTests: false });
+        await controller.openRememberedFocus('main', { selectedIds: [appId(1)], includeTests: false, exactSelection: false });
         pending.resolve(catalog);
         await running;
         expect(cache.getOrCreate).toHaveBeenCalledOnce();
@@ -659,7 +660,7 @@ describe('opening a remembered Git branch focus', () => {
         const { controller, cache, files, focus } = controllerFixture(true);
         cache.recognize.mockResolvedValue({ candidate: true, active: { ...focus, modified: true }, diagnostic: 'Modified cache retained' });
         await controller.initialize();
-        await controller.openRememberedFocus('main', { selectedIds: [appId(3)], includeTests: false });
+        await controller.openRememberedFocus('main', { selectedIds: [appId(3)], includeTests: false, exactSelection: false });
         expect(files.load).not.toHaveBeenCalled();
         expect(window.withProgress).not.toHaveBeenCalled();
     });
@@ -722,5 +723,136 @@ describe('leaving a focus for a Git branch', () => {
         await running;
         expect(window.withProgress).toHaveBeenCalledOnce();
         expect(openCalls().map(([, target]) => target instanceof Uri ? target.toString() : null)).not.toContain(catalog.origin.uri);
+    });
+});
+
+describe('Focus on Apps checklist', () => {
+    function checklist(act: (picker: QuickPick) => void = picker => { picker.accept(); }): { readonly shown: string[][] } {
+        const shown: string[][] = [];
+        onQuickPick(picker => {
+            shown.push(picker.checkedLabels());
+            act(picker);
+        });
+        return { shown };
+    }
+
+    it('starts from the apps Focus on App includes and opens exactly the checked apps', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        const { shown } = checklist();
+        await controller.initialize();
+        await controller.focusApps(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(shown).toEqual([['Base', 'WMS']]);
+        const selection = cache.getOrCreate.mock.calls[0]?.[1];
+        expect(selection?.selectedIds).toEqual([appId(1), appId(2)]);
+        expect(selection?.options).toEqual({ includeTests: false, exactSelection: true });
+        expect(selection?.apps.map(app => app.root.name)).toEqual(['Base', 'WMS']);
+        expect(window.showWarningMessage).not.toHaveBeenCalled();
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('starts with matching tests checked when automatic tests are on and adds no test that was unchecked', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        setSetting('alWorkspaceFocus.includeTests', true);
+        const { shown } = checklist(picker => {
+            picker.toggle('WMS Test');
+            picker.accept();
+        });
+        await controller.initialize();
+        await controller.focusApps(Uri.parse(catalog.roots[1]?.uri ?? ''));
+        expect(shown).toEqual([['Base', 'WMS', 'WMS Test']]);
+        expect(cache.getOrCreate.mock.calls[0]?.[1].options).toEqual({ includeTests: true, exactSelection: true });
+        expect(cache.getOrCreate.mock.calls[0]?.[1].apps.map(app => app.root.name)).toEqual(['Base', 'WMS']);
+    });
+
+    it('leaves out an unchecked dependency, adds checked apps and warns before opening', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        checklist(picker => {
+            picker.toggle('Base');
+            picker.toggle('Other');
+            picker.accept();
+        });
+        await controller.initialize();
+        await controller.focusApps(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        const selection = cache.getOrCreate.mock.calls[0]?.[1];
+        expect(selection?.apps.map(app => app.root.name)).toEqual(['WMS', 'Other']);
+        expect(selection?.diagnostics.map(diagnostic => diagnostic.code)).toEqual(['excluded-dependency']);
+        expect(window.showWarningMessage).toHaveBeenCalledOnce();
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('starts from the union of an Explorer multi-selection', async () => {
+        const { controller, cache, catalog } = controllerFixture();
+        const { shown } = checklist(picker => { picker.hide(); });
+        await controller.initialize();
+        await controller.focusApps([Uri.parse(catalog.roots[2]?.uri ?? ''), Uri.parse(catalog.roots[1]?.manifestUri ?? '')]);
+        expect(shown).toEqual([['Base', 'WMS', 'Other']]);
+        expect(cache.getOrCreate).not.toHaveBeenCalled();
+        expect(window.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [true, ['Base', 'WMS']],
+        [false, []]
+    ] as const)('starts from the apps of the active focus in the command palette (focused: %s)', async (active, expected) => {
+        const { controller } = controllerFixture(active);
+        const { shown } = checklist(picker => { picker.hide(); });
+        await controller.initialize();
+        await controller.focusApps();
+        expect(shown).toEqual([expected]);
+    });
+
+    it('keeps an exact focus exact on Refresh, in the command palette and in the status bar', async () => {
+        const { controller, cache, catalog, status } = controllerFixture();
+        checklist(picker => {
+            picker.toggle('Base');
+            picker.accept();
+        });
+        await controller.initialize();
+        await controller.focusApps(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        const exact = cache.getOrCreate.mock.calls[0]?.[1];
+        if (exact === undefined) {
+            throw new Error('No focus was generated');
+        }
+        const focus = focusFor(catalog, exact);
+        cache.recognize.mockResolvedValue({ candidate: true, active: focus, diagnostic: null });
+        workspace.workspaceFile = Uri.parse(focus.workspaceUri);
+        await controller.initialize();
+        expect(status.tooltip).toContain('Apps: exactly the checked apps; no dependencies or tests are added.');
+        await controller.refresh();
+        const { shown } = checklist();
+        await controller.focusApps();
+        expect(shown).toEqual([['WMS']]);
+        expect(cache.getOrCreate.mock.calls.map(([, selection]) => [selection.selectedIds, selection.options])).toEqual(Array.from({ length: 3 }, () => [[appId(2)], { includeTests: false, exactSelection: true }]));
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('opens a remembered exact focus exactly', async () => {
+        const recorder = recorderFixture();
+        const { controller, cache } = controllerFixture(false, recorder);
+        await controller.initialize();
+        await controller.openRememberedFocus('feature/x', { selectedIds: [appId(2)], includeTests: true, exactSelection: true });
+        expect(cache.getOrCreate.mock.calls[0]?.[1].options).toEqual({ includeTests: true, exactSelection: true });
+        expect(cache.getOrCreate.mock.calls[0]?.[1].apps.map(app => app.root.name)).toEqual(['WMS']);
+        expect(recorder.record).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String), { selectedIds: [appId(2)], includeTests: true, exactSelection: true });
+        expect(openCalls()).toHaveLength(1);
+    });
+
+    it('reports invalid resources and treats an empty or closed checklist as cancellation', async () => {
+        const { controller, cache, catalog, log } = controllerFixture();
+        await controller.initialize();
+        await controller.focusApps('not a URI');
+        expect(window.showErrorMessage).toHaveBeenCalledOnce();
+        await controller.focusApps(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        checklist(picker => {
+            picker.toggle('Base');
+            picker.toggle('WMS');
+            picker.accept();
+        });
+        await controller.focusApps(Uri.parse(catalog.roots[1]?.manifestUri ?? ''));
+        expect(log.debug).toHaveBeenCalledTimes(2);
+        expect(log.debug).toHaveBeenCalledWith('Focus cancelled: no apps checked.');
+        expect(cache.getOrCreate).not.toHaveBeenCalled();
+        expect(window.showErrorMessage).toHaveBeenCalledOnce();
+        expect(listenerCount()).toBe(0);
     });
 });

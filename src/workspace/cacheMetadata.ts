@@ -35,7 +35,7 @@ export const FocusMetadataSchema = z.object({
     }, { error: ORIGIN_ERROR }),
     selectedIds: z.array(CacheIdSchema, { error: SELECTION_ERROR }).min(1, { error: SELECTION_ERROR }).max(10000, { error: SELECTION_ERROR }),
     selectedNames: TextArraySchema,
-    options: z.object({ includeTests: z.boolean({ error: SELECTION_ERROR }) }, { error: SELECTION_ERROR }),
+    options: z.object({ includeTests: z.boolean({ error: SELECTION_ERROR }), exactSelection: z.boolean({ error: SELECTION_ERROR }).default(false) }, { error: SELECTION_ERROR }),
     roots: TextArraySchema,
     appCount: z.number({ error: COUNT_ERROR }).refine(Number.isSafeInteger, { error: COUNT_ERROR })
 }, { error: MARKER_ERROR }).superRefine((value, context) => {

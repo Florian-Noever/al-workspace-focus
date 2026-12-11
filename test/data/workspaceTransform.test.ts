@@ -88,7 +88,7 @@ ${roots.map((root, index) => `        ${JSON.stringify(root.entry)}${index < roo
 }
 `;
         const catalog = createCatalog(ORIGIN, source, roots);
-        const selection = resolveFocus(catalog, selected.map(index => appId(index + 1)), { includeTests: false });
+        const selection = resolveFocus(catalog, selected.map(index => appId(index + 1)), { includeTests: false, exactSelection: false });
         const result = transformWorkspace(catalog, selection);
         expect(readJsoncObject(result.text, 'result').value.folders).toEqual(selected.map(index => ({ path: `/repo/App${index.toString()}`, name: `App${index.toString()}` })));
         for (const index of selected) {
@@ -102,7 +102,7 @@ ${roots.map((root, index) => `        ${JSON.stringify(root.entry)}${index < roo
         const roots = [rootFixture(0, 'Keep'), rootFixture(1, 'Remove'), rootFixture(2, 'AlsoRemove')];
         const source = JSON.stringify({ folders: roots.map(root => root.entry) });
         const catalog = createCatalog(ORIGIN, source, roots);
-        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }));
+        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false }));
         expect(readJsoncObject(result.text, 'result').value.folders).toEqual([{ path: '/repo/Keep', name: 'Keep' }]);
     });
 
@@ -110,7 +110,7 @@ ${roots.map((root, index) => `        ${JSON.stringify(root.entry)}${index < roo
         const roots = [rootFixture(0, 'WMS'), rootFixture(1, 'Removed')];
         const catalog = catalogFixture(roots);
         const withBom = { ...catalog, workspaceText: `\uFEFF${catalog.workspaceText}` };
-        const result = transformWorkspace(withBom, resolveFocus(withBom, [appId(1)], { includeTests: false }));
+        const result = transformWorkspace(withBom, resolveFocus(withBom, [appId(1)], { includeTests: false, exactSelection: false }));
         expect(result.text.startsWith('\uFEFF')).toBe(true);
         expect(readJsoncObject(result.text, 'result').value.folders).toEqual([{ path: '/repo/WMS', name: 'WMS' }]);
     });
@@ -157,7 +157,7 @@ ${roots.map((root, index) => `        ${JSON.stringify(root.entry)}${index < roo
             rootFixture(2, 'Resources', { id: null, folderName: '.resources', entry: entryAt(2) })
         ];
         const catalog = createCatalog(ORIGIN, source, roots);
-        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false }));
+        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: false, exactSelection: false }));
         const { value } = readJsoncObject(result.text, 'result');
         expect(result.text).not.toContain('\r');
         expect(result.text).toContain('// workspace header');
@@ -181,13 +181,13 @@ ${roots.map((root, index) => `        ${JSON.stringify(root.entry)}${index < roo
         const uri = 'vscode-remote://ssh-remote+host/home/repo/WMS';
         const root = rootFixture(0, 'WMS', { uri, absolutePath: '/home/repo/WMS', entry: { uri, name: 'Warehouse', extra: 42 } });
         const catalog = catalogFixture([root], {}, { kind: 'workspace', uri: 'vscode-remote://ssh-remote+host/home/repo/source.code-workspace', label: 'source.code-workspace' });
-        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: true }));
+        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: true, exactSelection: false }));
         expect(readJsoncObject(result.text, 'result').value.folders).toEqual([{ uri, name: 'Warehouse', extra: 42 }]);
     });
 
     it('captures the effective extension-owned test option only in the generated workspace', () => {
         const catalog = catalogFixture([rootFixture(0, 'WMS')], { settings: { 'alWorkspaceFocus.includeTests': false, other: true } });
-        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: true }));
+        const result = transformWorkspace(catalog, resolveFocus(catalog, [appId(1)], { includeTests: true, exactSelection: false }));
         expect(readJsoncObject(result.text, 'result').value.settings).toEqual({ 'alWorkspaceFocus.includeTests': true, other: true });
         expect(readJsoncObject(catalog.workspaceText, 'source').value.settings).toEqual({ 'alWorkspaceFocus.includeTests': false, other: true });
     });

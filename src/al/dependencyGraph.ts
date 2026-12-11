@@ -74,7 +74,7 @@ export function resolveFocus(catalog: WorkspaceCatalog, requestedIds: readonly s
     });
     const diagnostics: Diagnostic[] = [];
     const seeds = [...selected];
-    if (options.includeTests) {
+    if (options.includeTests && !options.exactSelection) {
         for (const production of selected.filter(app => !app.isTest)) {
             const match = matchTestApp(production, catalog.apps);
             if (match.app !== null) {
@@ -97,6 +97,13 @@ export function resolveFocus(catalog: WorkspaceCatalog, requestedIds: readonly s
                 diagnostics.push({
                     code: 'external-dependency',
                     message: `${app.root.name} requests ${dependency.name} (${dependency.publisher}), ID ${dependency.id}, version ${dependency.version}; it is not a listed local app. No folder is added or package downloaded.`
+                });
+                continue;
+            }
+            if (options.exactSelection && !selectedIds.includes(local.manifest.id)) {
+                diagnostics.push({
+                    code: 'excluded-dependency',
+                    message: `${app.root.name} requests ${dependency.name} (${dependency.publisher}), ID ${dependency.id}; listed ${local.root.name} is not checked for this focus. AL resolves it from a symbol package; no folder is added.`
                 });
                 continue;
             }
@@ -129,4 +136,8 @@ export function resolveFocus(catalog: WorkspaceCatalog, requestedIds: readonly s
         diagnostics,
         options
     };
+}
+
+export function includedAppIds(catalog: WorkspaceCatalog, ids: readonly string[], options: FocusOptions): readonly string[] {
+    return ids.length === 0 ? [] : resolveFocus(catalog, ids, options).apps.map(app => app.manifest.id);
 }

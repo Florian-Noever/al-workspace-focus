@@ -107,7 +107,7 @@ export class FocusCache {
             origin: catalog.origin,
             selectedIds: selection.selectedIds,
             selectedNames: selection.selectedNames,
-            options: selection.options,
+            options: { includeTests: selection.options.includeTests, exactSelection: selection.options.exactSelection },
             roots: selection.roots.map(entry => entry.name),
             appCount: selection.apps.length
         };
